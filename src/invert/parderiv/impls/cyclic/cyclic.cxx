@@ -35,17 +35,25 @@
  *
  ************************************************************************/
 
-#include "cyclic.hxx"
 #include "bout/build_defines.hxx"
 
 #if not BOUT_USE_METRIC_3D
 
+#include "cyclic.hxx"
+
+#include <bout/assert.hxx>
+#include <bout/bout_types.hxx>
 #include <bout/boutexception.hxx>
 #include <bout/constants.hxx>
+#include <bout/coordinates.hxx>
 #include <bout/cyclic_reduction.hxx>
+#include <bout/dcomplex.hxx>
 #include <bout/derivs.hxx>
 #include <bout/fft.hxx>
+#include <bout/field2d.hxx>
+#include <bout/field3d.hxx>
 #include <bout/globals.hxx>
+#include <bout/invert_parderiv.hxx>
 #include <bout/surfaceiter.hxx>
 #include <bout/utils.hxx>
 

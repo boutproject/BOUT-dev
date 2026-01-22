@@ -22,7 +22,7 @@
 ShiftedMetric::ShiftedMetric(Mesh& m, CELL_LOC location_in, Field2D zShift_,
                              BoutReal zlength_in, Options* opt)
     : ParallelTransform(m, opt), location(location_in), zShift(std::move(zShift_)),
-      zlength(zlength_in) {
+      zlength(zlength_in), z_points(m.zend - m.zstart + 1) {
   ASSERT1(zShift.getLocation() == location);
   // check the coordinate system used for the grid data source
   ShiftedMetric::checkInputGrid();
@@ -163,8 +163,7 @@ Field3D ShiftedMetric::shiftZ(const Field3D& f, const Tensor<dcomplex>& phs,
 
   if (mesh.GlobalNzNoBoundaries == 1) {
     // Shifting does not change the array values
-    Field3D result = copy(f).setDirectionY(y_direction_out);
-    return result;
+    return copy(f).setDirectionY(y_direction_out);
   }
 
   Field3D result{emptyFrom(f).setDirectionY(y_direction_out)};
@@ -184,8 +183,7 @@ FieldPerp ShiftedMetric::shiftZ(const FieldPerp& f, const Tensor<dcomplex>& phs,
 
   if (mesh.GlobalNzNoBoundaries == 1) {
     // Shifting does not change the array values
-    FieldPerp result = copy(f).setDirectionY(y_direction_out);
-    return result;
+    return copy(f).setDirectionY(y_direction_out);
   }
 
   FieldPerp result{emptyFrom(f).setDirectionY(y_direction_out)};

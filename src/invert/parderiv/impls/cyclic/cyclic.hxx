@@ -43,7 +43,7 @@
 #define BOUT_INV_PAR_CR_H
 
 #include "bout/build_defines.hxx"
-#include "bout/invert_parderiv.hxx"
+#include <bout/invert_parderiv.hxx>
 
 #if BOUT_USE_METRIC_3D
 
@@ -54,9 +54,15 @@ RegisterUnavailableInvertPar registerinvertparcyclic{
 
 #else
 
-#include "bout/dcomplex.hxx"
-#include "bout/utils.hxx"
+#include <bout/assert.hxx>
+#include <bout/bout_types.hxx>
+#include <bout/field2d.hxx>
+#include <bout/field3d.hxx>
+#include <bout/utils.hxx>
 #include <bout/globals.hxx>
+
+class Mesh;
+class Options;
 
 class InvertParCR : public InvertPar {
 public:

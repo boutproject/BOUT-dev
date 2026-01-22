@@ -14,16 +14,25 @@ RegisterUnavailableLaplaceXZ registerlaplacexzcylic{
 
 #else
 
-#include "bout/utils.hxx"
+#include <bout/array.hxx>
+#include <bout/bout_types.hxx>
 #include <bout/cyclic_reduction.hxx>
 #include <bout/dcomplex.hxx>
+#include <bout/field2d.hxx>
+#include <bout/field3d.hxx>
 #include <bout/globals.hxx>
+#include <bout/utils.hxx>
+
+#include <memory>
+
+class Mesh;
+class Options;
 
 class LaplaceXZcyclic : public LaplaceXZ {
 public:
   LaplaceXZcyclic(Mesh* m = nullptr, Options* options = nullptr,
-                  const CELL_LOC loc = CELL_CENTRE);
-  ~LaplaceXZcyclic() {}
+                  CELL_LOC loc = CELL_CENTRE);
+  ~LaplaceXZcyclic() override {}
 
   using LaplaceXZ::setCoefs;
   void setCoefs(const Field2D& A, const Field2D& B) override;
@@ -32,6 +41,7 @@ public:
   Field3D solve(const Field3D& b, const Field3D& x0) override;
 
 private:
+  /// Start and end X index
   int xstart, xend;
   int nloc, nsys;
   Matrix<dcomplex> acoef, bcoef, ccoef, xcmplx, rhscmplx;

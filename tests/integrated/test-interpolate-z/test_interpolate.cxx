@@ -68,6 +68,9 @@ int main(int argc, char** argv) {
   for (const auto& index : deltaz) {
     // Get some random displacements
     BoutReal dz = index.z() + dice();
+    if (index.z() >= mesh->zend && mesh->getNZPE() - 1 == mesh->getZProcIndex()) {
+      dz = index.z() - dice();
+    }
     deltaz[index] = dz;
     // Get the global indices
     bout::generator::Context pos{index, CELL_CENTRE, deltaz.getMesh(), 0.0};

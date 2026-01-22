@@ -1,14 +1,26 @@
-#include "laplacexz-cyclic.hxx"
 #include "bout/build_defines.hxx"
 
 #if not BOUT_USE_METRIC_3D
 
+#include "laplacexz-cyclic.hxx"
+
+#include <bout/assert.hxx>
+#include <bout/bout_types.hxx>
 #include <bout/constants.hxx>
+#include <bout/coordinates.hxx>
+#include <bout/cyclic_reduction.hxx>
+#include <bout/dcomplex.hxx>
 #include <bout/fft.hxx>
+#include <bout/field2d.hxx>
 #include <bout/field3d.hxx>
+#include <bout/invert/laplacexz.hxx>
+#include <bout/options.hxx>
 #include <bout/output.hxx>
 #include <bout/sys/timer.hxx>
 #include <bout/utils.hxx>
+
+#include <cstdlib>
+#include <iterator>
 
 LaplaceXZcyclic::LaplaceXZcyclic(Mesh* m, Options* options, const CELL_LOC loc)
     : LaplaceXZ(m, options, loc), k1d(*localmesh), k1d_2(*localmesh) {
@@ -29,8 +41,6 @@ LaplaceXZcyclic::LaplaceXZcyclic(Mesh* m, Options* options, const CELL_LOC loc)
     xend += 1;
   }
 
-  // Number of points in X on this processor
-  // including boundaries but not guard cells
   nloc = xend - xstart + 1;
 
   acoef.reallocate(nsys, nloc);

@@ -45,6 +45,10 @@ ZHermiteSpline::ZHermiteSpline(int y_offset, Mesh* mesh, Region<Ind3D> region_in
                                       : "RGN_NOX"),
       h00(localmesh), h01(localmesh), h10(localmesh), h11(localmesh) {
 
+  if (localmesh->getNZPE() > 1) {
+    throw BoutException("ZHermiteSpline only works with 1 processor in Z");
+  }
+
   if (region_in.size() != 0) {
     output_warn << "Custom region passed to ZInterpolation. ZHermiteSpline requires an "
                 << "offset region for calculating DDZ(f): using RGN_ALL, which may not "
@@ -149,7 +153,7 @@ ZHermiteSpline::getWeightsForYApproximation(int i, int j, int k, int yoffset) co
   ASSERT3(k <= localmesh->LocalNz);
 
   const int ncz = localmesh->LocalNz;
-  const auto corner = k_corner[(i * localmesh->LocalNy + j) * ncz + k];
+  const auto corner = k_corner[((i * localmesh->LocalNy + j) * ncz) + k];
   const int k_mod = corner.z();
   const int k_mod_m1 = corner.zm().z();
   const int k_mod_p1 = corner.zp().z();
@@ -181,6 +185,8 @@ Field3D ZHermiteSpline::interpolate(const Field3D& f,
   // Derivatives are used for tension and need to be on dimensionless
   // coordinates
   Field3D fz = bout::derivatives::index::DDZ(f, CELL_DEFAULT, "DEFAULT", local_fz_region);
+  // Fill in Z guards as interpolation may need them
+  localmesh->communicateZ(fz);
 
   BOUT_FOR(i, local_region) {
     const auto corner = k_corner[i.ind].yp(y_offset);
