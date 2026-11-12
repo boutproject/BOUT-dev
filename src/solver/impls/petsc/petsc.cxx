@@ -88,7 +88,27 @@ PetscErrorCode solver_form_function(void* UNUSED(dummy), Vec U, Vec F, void* f_d
   s->formFunction(U, F);
   PetscFunctionReturn(0);
 }
+
 } // namespace
+
+// Compute a time-step using the PID solver. For use with TSPSEUDO.
+PetscErrorCode pid_timestep(TS ts, PetscReal* newdt, void* ctx) {
+  PetscFunctionBegin;
+  // Call default implementation to perform necessary updates between timesteps
+  TSPseudoTimeStepDefault(ts, newdt, ctx);
+  auto* s = static_cast<PetscSolver*>(ctx);
+  PetscReal timestep;
+  TSGetTimeStep(s->ts, &timestep);
+  int nl_its;
+  SNESGetIterationNumber(s->snes, &nl_its);
+  // Don't update dt if the first step
+  if (nl_its == 0) {
+    (*newdt) = timestep;
+    PetscFunctionReturn(0);
+  };
+  (*newdt) = s->pid(timestep, nl_its, s->max_timestep);
+  PetscFunctionReturn(0);
+}
 
 // Compute IJacobian = dF/dU + a dF/dUdot
 // This is a dummy matrix that saves the shift.
@@ -124,6 +144,20 @@ PetscErrorCode PetscMonitor(TS ts, PetscInt UNUSED(step), PetscReal t, Vec X, vo
 
   auto* s = static_cast<PetscSolver*>(ctx);
 
+  // SNES failure counter is only reset when TSSolve is called
+  static PetscInt prev_snes_failures = 0;
+  PetscInt snes_failures;
+  TSGetSNESFailures(s->ts, &snes_failures);
+  snes_failures -= prev_snes_failures;
+  prev_snes_failures += snes_failures;
+
+  // Rolling average of recent failures
+  s->recent_failure_rate *= 1. - s->last_failure_weight;
+  for (int i = 0; i < snes_failures; ++i) {
+    s->recent_failure_rate += s->last_failure_weight;
+    s->recent_failure_rate += 1. - s->last_failure_weight;
+  }
+
   if (s->diagnose) {
     // Print diagnostic information.
     // Using the same format at the SNES solver
@@ -133,13 +167,6 @@ PetscErrorCode PetscMonitor(TS ts, PetscInt UNUSED(step), PetscReal t, Vec X, vo
 
     PetscReal timestep;
     TSGetTimeStep(s->ts, &timestep);
-
-    // SNES failure counter is only reset when TSSolve is called
-    static PetscInt prev_snes_failures = 0;
-    PetscInt snes_failures;
-    TSGetSNESFailures(s->ts, &snes_failures);
-    snes_failures -= prev_snes_failures;
-    prev_snes_failures += snes_failures;
 
     // Get number of iterations
     int nl_its;
@@ -153,7 +180,9 @@ PetscErrorCode PetscMonitor(TS ts, PetscInt UNUSED(step), PetscReal t, Vec X, vo
     if (snes_failures > 0) {
       output.write(", SNES failures: {}", snes_failures);
     }
+    s->updateResiduals(t, X);
     output.write("\n");
+    output.write("    Residual: {}\n", s->global_residual);
   }
 
   if (t < s->next_output) {
@@ -178,8 +207,10 @@ PetscErrorCode PetscMonitor(TS ts, PetscInt UNUSED(step), PetscReal t, Vec X, vo
   while (s->next_output <= t && s->next_output <= tfinal) {
     BoutReal output_time = t;
     if (s->interpolate) {
+      // FIXME: Not all TS methods support interpolation (e.g., pseudo doesn't). Should we implement this ourself instad?
       int ierr = TSInterpolate(ts, s->next_output, interpolatedX);
       if (ierr != PETSC_SUCCESS) {
+
         throw BoutException("This PETSc TS does not support interpolation. Use a "
                             "different method or set solver:interpolate=false");
       }
@@ -227,6 +258,10 @@ PetscSolver::PetscSolver(Options* opts)
                .doc("Maximum number of function evaluations per SNES solve")
                .withDefault(10000)),
       maxl((*options)["maxl"].doc("Maximum number of linear iterations").withDefault(20)),
+      timestep_factor_on_failure((*options)["timestep_factor_on_failure"]
+                                     .doc("Multiply timestep on convergence failure")
+                                     .withDefault(0.5)),
+      // FIXME: Should this be restricted to the types for which we actually provide enough information?
       ts_type((*options)["ts_type"].doc("PETSc time integrator type").withDefault("bdf")),
       adapt_type((*options)["adapt_type"]
                      .doc("PETSc TSAdaptType timestep adaptation method")
@@ -248,6 +283,18 @@ PetscSolver::PetscSolver(Options* opts)
       line_search_type((*options)["line_search_type"]
                            .doc("Line search type: basic, bt, l2, cp, nleqerr")
                            .withDefault("default")),
+      target_its((*options)["target_its"].doc("Target snes iterations").withDefault(7)),
+      max_timestep((*options)["max_timestep"].doc("Maximum timestep").withDefault(1e37)),
+      kP((*options)["kP"].doc("Proportional PID parameter").withDefault(0.7)),
+      kI((*options)["kI"].doc("Integral PID parameter").withDefault(0.3)),
+      kD((*options)["kD"].doc("Derivative PID parameter").withDefault(0.2)),
+      pid_consider_failures(
+          (*options)["pid_consider_failures"]
+              .doc("Reduce timestep increases if recent solves have failed")
+              .withDefault<bool>(false)),
+      last_failure_weight((*options)["last_failure_weight"]
+                              .doc("Weighting of last timestep in recent failure rate")
+                              .withDefault(0.1)),
       matrix_free((*options)["matrix_free"]
                       .doc("Use matrix free Jacobian?")
                       .withDefault<bool>(false)),
@@ -257,6 +304,10 @@ PetscSolver::PetscSolver(Options* opts)
       lag_jacobian((*options)["lag_jacobian"]
                        .doc("Re-use the Jacobian this number of SNES iterations")
                        .withDefault(50)),
+      jacobian_persists(
+          (*options)["jacobian_persists"]
+              .doc("Re-use Jacobian and preconditioner across nonlinear solves")
+              .withDefault<bool>(true)),
       use_coloring((*options)["use_coloring"]
                        .doc("Use matrix coloring to calculate Jacobian?")
                        .withDefault<bool>(true)),
@@ -271,6 +322,7 @@ PetscSolver::PetscSolver(Options* opts)
 
 PetscSolver::~PetscSolver() {
   VecDestroy(&u);
+  VecDestroy(&f);
   MatDestroy(&Jfd);
   MatDestroy(&Jmf);
   TSDestroy(&ts);
@@ -302,6 +354,11 @@ int PetscSolver::init() {
   PetscCall(VecSetSizes(u, nlocal, PETSC_DECIDE));
   PetscCall(VecSetFromOptions(u));
 
+  // Create a vector to contain the RHS
+  PetscCall(VecDuplicate(u, &f));
+
+  // TODO: Use things like TSSetPostStep or related functions to apply column scaling, change Jacobian lagging, etc.
+
   // Save initial state to PETSc Vec
   BoutReal* udata; // Pointer to data array in vector u.
   PetscCall(VecGetArray(u, &udata));
@@ -320,23 +377,44 @@ int PetscSolver::init() {
   PetscCall(VecDuplicate(u, &rhs_vec));
   PetscCall(TSSetRHSFunction(ts, rhs_vec, solver_rhs, this));
 
-  // Set up adaptive time-stepping
+  // TODO: Properly use all of TSSetRHSFunction, TSSetIFunction,
+  // TSSetIJacobian, TSSetRHSJacobian? If doing this, I think I'd need
+  // to make some sort of decision about how to split up the operator,
+  // which we've been avoiding and might not be generalisable.
+
   TSAdapt adapt;
   PetscCall(TSGetAdapt(ts, &adapt));
-  PetscCall(TSAdaptSetType(adapt, adapt_type.c_str()));
+  PetscCall(TSAdaptSetScaleSolveFailed(adapt, timestep_factor_on_failure));
 
-  // Set default absolute/relative tolerances
-  // Note: Vector atol and rtol not given
-  PetscCall(TSSetTolerances(ts, atol, nullptr, rtol, nullptr));
-  if (ts_type == TSSUNDIALS) {
+  if (ts_type != TSPSEUDO) {
+    // Set up adaptive time-stepping
+    PetscCall(TSAdaptSetType(adapt, adapt_type.c_str()));
+
+    // Set default absolute/relative tolerances
+    // Note: Vector atol and rtol not given
+    PetscCall(TSSetTolerances(ts, atol, nullptr, rtol, nullptr));
+    if (ts_type == TSSUNDIALS) {
 #if PETSC_HAVE_SUNDIALS2
-    // The PETSc interface to SUNDIALS' CVODE
-    TSSundialsSetType(ts, SUNDIALS_BDF);
-    TSSundialsSetTolerance(ts, atol, rtol);
+      // The PETSc interface to SUNDIALS' CVODE
+      TSSundialsSetType(ts, SUNDIALS_BDF);
+      TSSundialsSetTolerance(ts, atol, rtol);
 #else
-    throw BoutException("PETSc was not built with SUNDIALS. Reconfigure and build PETSc "
-                        "with --download-sundials");
+      throw BoutException(
+          "PETSc was not built with SUNDIALS. Reconfigure and build PETSc "
+          "with --download-sundials");
 #endif
+    }
+  } else {
+    //PetscCall(TSPseudoSetTimeStep(ts, TSPseudoTimeStepDefault, nullptr));
+    PetscCall(TSPseudoSetTimeStep(ts, pid_timestep, this));
+    nl_its_prev = target_its;
+    nl_its_prev2 = target_its;
+    PetscCall(TSSetTolerances(ts, atol, nullptr, rtol, nullptr));
+    // FIXME: Is there a way to set fatol, frtol programmatically? See petsclib.cxx:48
+    // FIXME: Call TSPseudoSetTimeStepIncrement
+    // FIXME: Call TSPseudoIncrementDtFromInitialDt to choose how to increment time step
+    // FIXME: Set a max timestep using TSPseudoSetMaxTimeStep? (There seems to be no way to limit this for non-pseudo)
+    // FIXME: What is pseudo_monitor for and do I need it?
   }
 
   // Initial time of the simulation state
@@ -410,9 +488,9 @@ int PetscSolver::init() {
     // Note: If the 'Amat' Jacobian is matrix free, SNESComputeJacobian
     //       always updates its reference 'u' vector every nonlinear iteration
     SNESSetLagJacobian(snes, lag_jacobian);
-    SNESSetLagJacobianPersists(snes, PETSC_TRUE);
+    SNESSetLagJacobianPersists(snes, static_cast<PetscBool>(jacobian_persists));
 
-    SNESSetLagPreconditionerPersists(snes, PETSC_TRUE);
+    SNESSetLagPreconditionerPersists(snes, static_cast<PetscBool>(jacobian_persists));
     SNESSetLagPreconditioner(snes, 1); // Rebuild when Jacobian is rebuilt
 
     // Get and configure the KSP linear solver
@@ -534,10 +612,11 @@ int PetscSolver::init() {
           0, // Number of nonzeros per row in off-diagonal portion of local submatrix
           nullptr, &Jfd);
 
+      // FIXME: Does changing these routines fron SNES ones to TS ones cause any problems? Will this work when no coloring information has been assembled?
       if (matrix_free_operator) {
-        SNESSetJacobian(snes, Jmf, Jfd, SNESComputeJacobianDefault, this);
+        TSSetIJacobian(ts, Jmf, Jfd, solver_ijacobian_color, this);
       } else {
-        SNESSetJacobian(snes, Jfd, Jfd, SNESComputeJacobianDefault, this);
+        TSSetIJacobian(ts, Jfd, Jfd, solver_ijacobian_color, this);
       }
 
       MatSetOption(Jfd, MAT_NEW_NONZERO_ALLOCATION_ERR, PETSC_FALSE);
@@ -583,6 +662,7 @@ PetscErrorCode PetscSolver::run() {
 
   // Run the PETSc time integrator
   // The PetscMonitor function is responsible for regular outputs
+  recent_failure_rate = 0.;
   CHKERRQ(TSSolve(ts, u));
 
   PetscFunctionReturn(0);
@@ -596,7 +676,6 @@ PetscErrorCode PetscSolver::rhs(BoutReal t, Vec udata, Vec dudata, bool linear) 
   simtime = t;
 
   PetscFunctionBegin;
-
   // Load state from PETSc
   const BoutReal* udata_array;
   VecGetArrayRead(udata, &udata_array);
@@ -622,6 +701,32 @@ PetscErrorCode PetscSolver::rhs(BoutReal t, Vec udata, Vec dudata, bool linear) 
   VecRestoreArray(dudata, &dudata_array);
 
   PetscFunctionReturn(0);
+}
+
+BoutReal PetscSolver::pid(BoutReal timestep, int nl_its, BoutReal max_dt) {
+
+  /* ---------- multiplicative PID factors ---------- */
+  const BoutReal facP = std::pow(double(target_its) / double(nl_its), kP);
+  const BoutReal facI = std::pow(double(nl_its_prev) / double(nl_its), kI);
+  const BoutReal facD = std::pow(double(nl_its_prev) * double(nl_its_prev)
+                                     / double(nl_its) / double(nl_its_prev2),
+                                 kD);
+
+  // clamp growth factor to avoid huge changes
+  BoutReal fac = std::clamp(facP * facI * facD, 0.2, 5.0);
+
+  if (pid_consider_failures && (fac > 1.0)) {
+    // Reduce aggressiveness if recent steps have failed often
+    fac = pow(fac, std::max(0.3, 1.0 - 2.0 * recent_failure_rate));
+  }
+
+  /* ---------- update timestep and history ---------- */
+  const BoutReal dt_new = std::min(timestep * fac, max_dt);
+
+  nl_its_prev2 = nl_its_prev;
+  nl_its_prev = nl_its;
+
+  return dt_new;
 }
 
 PetscErrorCode PetscSolver::formFunction(Vec U, Vec F) {
@@ -679,27 +784,107 @@ void PetscSolver::updateColoring() {
     BOUT_DO_PETSC(petsc_preconditioner.updateColoring(solver_form_function, this));
   }
 
+  // This sets the "TSMatFDColoring" property on the Jacobian, that is used in TSComputeIJacobianDefaultColor
+  PetscObjectCompose((PetscObject)jac, "TSMatFDColoring",
+                     (PetscObject)petsc_preconditioner.coloring());
   // Replace the CTX pointer in SNES Jacobian / TS Jacobian callback
-  if (ts_type == TSSUNDIALS) {
-#if PETSC_HAVE_SUNDIALS2
-    // The SUNDIALS interface calls TSGetIJacobian
-    // https://www.mcs.anl.gov/petsc/petsc-3.14/src/ts/impls/implicit/sundials/sundials.c
-    // This sets the "TSMatFDColoring" property on the Jacobian, that is used in TSComputeIJacobianDefaultColor
-    PetscObjectCompose((PetscObject)jac, "TSMatFDColoring",
-                       (PetscObject)petsc_preconditioner.coloring());
-    // Call a wrapper function that stores the shift in the PetscSolver
-    TSSetIJacobian(ts, jac, jac, solver_ijacobian_color, this);
-#endif
+  // Call a wrapper function that stores the shift in the PetscSolver
+  if (matrix_free_operator) {
+    // FIXME: Does changing this from setting the SNES Jacobian to setting the TS one cause any further problems? Doesn't seem to. Not clear I actually needed to do this for TSPSEUDO though, as the problem was unrelated.
+    //
+    // Use matrix-free calculation for operator, finite difference for preconditioner
+    TSSetIJacobian(ts, Jmf, jac, solver_ijacobian_color, this);
   } else {
-    if (matrix_free_operator) {
-      // Use matrix-free calculation for operator, finite difference for preconditioner
-      SNESSetJacobian(snes, Jmf, jac, SNESComputeJacobianDefaultColor,
-                      petsc_preconditioner.coloring());
-    } else {
-      SNESSetJacobian(snes, jac, jac, SNESComputeJacobianDefaultColor,
-                      petsc_preconditioner.coloring());
+    TSSetIJacobian(ts, jac, jac, solver_ijacobian_color, this);
+  }
+}
+
+PetscErrorCode PetscSolver::updateResiduals(BoutReal t, Vec x) {
+  // Push residuals to previous residuals
+  // Copying so that data is not shared
+  local_residual_prev = copy(local_residual);
+  local_residual_2d_prev = copy(local_residual_2d);
+  global_residual_prev = global_residual;
+
+  const BoutReal* current_residual = nullptr;
+  // Call RHS function to get time derivatives
+  PetscCall(rhs(t, x, f, false));
+  // Reading the residual vectors
+  PetscCall(VecGetArrayRead(f, &current_residual));
+
+  // Note: The ordering of quantities in the PETSc vectors
+  // depends on the Solver::loop_vars function
+  const Mesh* mesh = bout::globals::mesh;
+  int idx = 0; // Index into PETSc Vecs
+
+  // Boundary cells
+  for (const auto& i2d : mesh->getRegion2D("RGN_BNDRY")) {
+    // Field2D quantities evolved together
+    BoutReal residual = 0.0;
+    int count = 0;
+
+    for (const auto& f : f2d) {
+      if (!f.evolve_bndry) {
+        continue; // Not evolving boundary => Skip
+      }
+      residual += SQ(current_residual[idx++]);
+      ++count;
+    }
+    if (count > 0) {
+      local_residual_2d[i2d] = sqrt(residual / count);
+    }
+
+    // Field3D quantities evolved together within a cell
+    for (int jz = mesh->zstart; jz <= mesh->zend; jz++) {
+      count = 0;
+      residual = 0.0;
+      for (const auto& f : f3d) {
+        if (!f.evolve_bndry) {
+          continue; // Not evolving boundary => Skip
+        }
+        residual += SQ(current_residual[idx++]);
+        ++count;
+      }
+      if (count > 0) {
+        auto i3d = mesh->ind2Dto3D(i2d, jz);
+        local_residual[i3d] = sqrt(residual / count);
+      }
     }
   }
+
+  // Bulk of domain.
+  // These loops don't check the boundary flags
+  for (const auto& i2d : mesh->getRegion2D("RGN_NOBNDRY")) {
+    // Field2D quantities evolved together
+    if (!f2d.empty()) {
+      BoutReal residual = 0.0;
+      for (std::size_t i = 0; i != f2d.size(); ++i) {
+        residual += SQ(current_residual[idx++]);
+      }
+      local_residual_2d[i2d] = sqrt(residual / static_cast<BoutReal>(f2d.size()));
+    }
+
+    // Field3D quantities evolved together within a cell
+    if (!f3d.empty()) {
+      for (int jz = mesh->zstart; jz <= mesh->zend; jz++) {
+        auto i3d = mesh->ind2Dto3D(i2d, jz);
+
+        BoutReal residual = 0.0;
+        for (std::size_t i = 0; i != f3d.size(); ++i) {
+          residual += SQ(current_residual[idx++]);
+        }
+        local_residual[i3d] = sqrt(residual / static_cast<BoutReal>(f3d.size()));
+      }
+    }
+  }
+
+  // Restore Vec data arrays
+  PetscCall(VecRestoreArrayRead(f, &current_residual));
+
+  // Global residual metric (RMS)
+  global_residual = std::sqrt(mean(SQ(local_residual), true));
+
+  return PETSC_SUCCESS;
 }
 
 #endif

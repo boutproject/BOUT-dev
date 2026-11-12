@@ -91,6 +91,12 @@ public:
   friend PetscErrorCode solver_ijacobian_color(TS ts, PetscReal t, Vec U, Vec Udot,
                                                PetscReal shift, Mat J, Mat B, void* ctx);
 
+  // Compute a time-step using the PID solver. For use with TSPSEUDO.
+  friend PetscErrorCode pid_timestep(TS ts, PetscReal* newdt, void* ctx);
+
+  /// Getter for the 2-norm of the last evaluation of the RHS function
+  BoutReal residualNorm() const { return global_residual; }
+
 private:
   BoutReal shift; ///< Shift (alpha) parameter from TS
   Vec state;
@@ -122,6 +128,8 @@ private:
   int maxf; ///< Maximum number of function evaluations allowed in the solver (default: 10000)
   int maxl; ///< Maximum linear iterations
 
+  BoutReal timestep_factor_on_failure;
+
   std::string ts_type;          ///< PETSc TS time solver type
   std::string adapt_type;       ///< TSAdaptType timestep adaptation
   std::string snes_type;        ///< PETSc SNES nonlinear solver type
@@ -130,16 +138,51 @@ private:
   std::string pc_hypre_type;    ///< Hypre preconditioner type
   std::string line_search_type; ///< Line search type
 
+  /// Target number of nonlinear iterations for the PID controller.
+  /// This can be non-integer to push timestep more aggressively
+  BoutReal target_its;
+  BoutReal max_timestep;
+
+  BoutReal kP; ///< (0.6 - 0.8) Proportional parameter (main response to current step)
+  BoutReal kI; ///< (0.2 - 0.4) Integral parameter (smooths history of changes)
+  BoutReal kD; ///< (0.1 - 0.3) Derivative (dampens oscillation - optional)
+  bool pid_consider_failures; ///< Reduce timestep increases if recent solves have failed
+  BoutReal recent_failure_rate; ///< Rolling average of recent failure rate
+  BoutReal last_failure_weight; ///< 1 / number of recent solves
+
+  BoutReal nl_its_prev;
+  BoutReal nl_its_prev2;
+
+  BoutReal pid(BoutReal timestep, int nl_its, BoutReal max_dt); ///< Updates the timestep
+
   bool matrix_free;          ///< Use matrix free Jacobian
   bool matrix_free_operator; ///< Use matrix free Jacobian in the operator?
   int lag_jacobian;          ///< Re-use Jacobian
-  bool use_coloring;         ///< Use matrix coloring
-  void updateColoring();     ///< Updates the coloring using Jfd
+  bool jacobian_persists; ///< Re-use Jacobian and preconditioner across nonlinear solves
+  bool use_coloring;      ///< Use matrix coloring
+  void updateColoring();  ///< Updates the coloring using Jfd
 
   bool kspsetinitialguessnonzero; ///< Set initial guess to non-zero
 
   BoutReal start_timestep;
   int mxstep;
+
+  Vec f{nullptr};                      ///< Vector to store result of evaluating RHS
+  Field3D local_residual{0.0};         ///< Residual of Field3D quantities in each cell
+  Field2D local_residual_2d{0.0};      ///< Residual of Field2D quantities in each cell
+  BoutReal global_residual{0.0};       ///< Global residual measure
+  Field3D local_residual_prev{0.0};    ///< Previous Field3D local residuals
+  Field2D local_residual_2d_prev{0.0}; ///< Previous Field2D local residuals
+  BoutReal global_residual_prev{0.0};  ///< Previous global residual
+
+  /// Calculate per-cell and global residuals given an input system
+  /// state 'x'. Note that this shouldn't actually be necessary when
+  /// running TSPSEUDO because the data is already calculated in
+  /// PETSc, but it is not accessible. As such we have to do a bunch
+  /// of extra RHS-evaluations!
+  ///
+  /// FIXME: Can I just retrieve the answer from rhs_vec, set in init()
+  PetscErrorCode updateResiduals(BoutReal t, Vec x);
 };
 
 #endif // BOUT_HAS_PETSC
