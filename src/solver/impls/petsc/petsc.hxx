@@ -44,6 +44,7 @@ RegisterUnavailableSolver
 
 class PetscSolver;
 
+#include <bout/bout_types.hxx>
 #include <bout/field2d.hxx>
 #include <bout/field3d.hxx>
 #include <bout/petsc_preconditioner.hxx>
@@ -73,10 +74,30 @@ public:
 
   // These functions used internally (but need to be public)
 
-  /// Wrapper for the RHS function
+  /// Convert solver coordinates into the physical variables used by the model.
+  ///
+  /// This applies any active solver-space transforms, for example variable
+  /// scaling or ``asinh`` variables, before the model RHS is evaluated.
+  PetscErrorCode toPhysicalState(Vec x, Vec physical_x);
+
+  /// Evaluate the bare model RHS in physical variables.
+  ///
+  /// This loads ``x`` into the BOUT++ evolving fields, calls ``run_rhs()``, and
+  /// stores the resulting derivatives in ``f`` without applying solver-space
+  /// transforms.
+  PetscErrorCode raw_rhs(BoutReal t, Vec x, Vec f, bool linear);
+  /// Evaluate the RHS in solver coordinates.
+  ///
+  /// This maps ``x`` into physical variables, calls ``raw_rhs()``, then
+  /// transforms the derivatives back into the coordinate system used internally by
+  /// SNES.
   PetscErrorCode rhs(BoutReal t, Vec udata, Vec dudata, bool linear);
   /// Residual calculation.
   PetscErrorCode formFunction(Vec U, Vec F);
+  /// Calculate the bare model RHS in physical variables
+  PetscErrorCode formFunctionRaw(Vec U, Vec DU);
+  /// Calculate the RHS in solver coordinates
+  PetscErrorCode formFunctionScaled(Vec U, Vec DU);
   /// Wrapper for the preconditioner
   PetscErrorCode pre(Vec x, Vec y);
 
@@ -97,7 +118,21 @@ public:
   /// Getter for the 2-norm of the last evaluation of the RHS function
   BoutReal residualNorm() const { return global_residual; }
 
+  /// Save a diagnostic Jacobian if enabled by ``solver:save_jacobian``.
+  ///
+  /// ``system`` exports the Jacobian used directly by SNES. ``scaled`` and ``rhs``
+  /// build throwaway coloring Jacobians for diagnostics only.
+  void maybeExportJacobian(Mat system_jacobian, Vec x_solver);
+
 private:
+  /// Rescale state (u) so that all quantities are around 1. If
+  /// quantities are near zero then RTOL is used.
+  PetscErrorCode rescale();
+  /// Build and save a diagnostic Jacobian of the requested kind.
+  void saveDiagnosticJacobian(bout::JacobianExportKind kind, Vec x_solver);
+  /// Write the matrix and shared JSON metadata for one diagnostic Jacobian.
+  void exportMatrixAndMetadata(bout::JacobianExportKind kind, Mat jacobian);
+
   BoutReal shift; ///< Shift (alpha) parameter from TS
   Vec state;
   BoutReal ts_time; ///< Internal PETSc timestepper time
@@ -124,7 +159,8 @@ private:
   BoutReal rtol; ///< Relative tolerance
   BoutReal stol; ///< Convergence tolerance
 
-  int maxnl; ///< Maximum nonlinear iterations per SNES solve
+  int nlocal; ///< Number of variables on local processor
+  int maxnl;  ///< Maximum nonlinear iterations per SNES solve
   int maxf; ///< Maximum number of function evaluations allowed in the solver (default: 10000)
   int maxl; ///< Maximum linear iterations
 
@@ -183,6 +219,22 @@ private:
   ///
   /// FIXME: Can I just retrieve the answer from rhs_vec, set in init()
   PetscErrorCode updateResiduals(BoutReal t, Vec x);
+
+  bool scale_vars;    ///< Scale individual variables?
+  int rescale_period; ///< How many nonlinear solves before rescaling variables
+  BoutReal
+      rescale_threshold; //< How much change in the state there should be before rescaling
+  int steps_since_rescale = 0;
+  BoutReal change_since_rescale = 0.;
+  Vec var_scaling_factors; ///< Factors to multiply variables when passing to user
+  Vec scaled_u;            ///< The values passed to the user RHS
+
+  bool asinh_vars; ///< Evolve asinh(vars) to compress magnitudes while preserving signs
+  const BoutReal asinh_scale = 1e-5; // Scale below which asinh response becomes ~linear
+
+  bool save_jacobian; ///< Save Jacobian diagnostics to ``datadir``?
+  bout::JacobianExportKind
+      jacobian_export_kind; ///< Export ``system``, ``scaled``, or ``rhs`` Jacobian
 };
 
 #endif // BOUT_HAS_PETSC

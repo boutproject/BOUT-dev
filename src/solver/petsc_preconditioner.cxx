@@ -77,6 +77,7 @@ void PetscPreconditioner::reset() {
 
 PetscErrorCode PetscPreconditioner::saveMatrix(Mat matrix, const std::string& filename,
                                                bout::PetscMatrixExportFormat format) {
+  PetscFunctionBegin;
   if (matrix == nullptr) {
     throw BoutException("Cannot save Jacobian matrix: matrix has not been created yet");
   }
