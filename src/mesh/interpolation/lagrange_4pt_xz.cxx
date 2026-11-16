@@ -22,11 +22,6 @@
 
 #include "fmt/format.h"
 #include "interp_utils.hxx"
-#include "bout/assert.hxx"
-#include "bout/bout_types.hxx"
-#include "bout/boutexception.hxx"
-#include "bout/field2d.hxx"
-#include "bout/field3d.hxx"
 #include "bout/globals.hxx"
 #include "bout/interpolation_xz.hxx"
 #include "bout/mask.hxx"
@@ -35,6 +30,8 @@
 
 #include <cmath>
 #include <string>
+
+using bout::details::mod;
 
 using bout::details::mod;
 
