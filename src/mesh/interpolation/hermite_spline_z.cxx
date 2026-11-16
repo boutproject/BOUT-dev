@@ -20,6 +20,7 @@
  *
  **************************************************************************/
 
+#include "interp_utils.hxx"
 #include "bout/globals.hxx"
 #include "bout/index_derivs_interface.hxx"
 #include "bout/interpolation_z.hxx"
@@ -58,8 +59,7 @@ ZHermiteSpline::ZHermiteSpline(int y_offset, Mesh* mesh, Region<Ind3D> region_in
 
 void ZHermiteSpline::calcWeights(const Field3D& delta_z) {
 
-  const int ncy = localmesh->LocalNy;
-  const int ncz = localmesh->LocalNz;
+  const int ncz = localmesh->GlobalNz;
 
   // Calculate weights for all points if y_offset==0 in case they are needed, otherwise
   // only calculate weights for RGN_NOY, which should be a superset of 'region'
@@ -82,10 +82,10 @@ void ZHermiteSpline::calcWeights(const Field3D& delta_z) {
     // Make corner_zind be in the range 0<=corner_zind<nz
     // This needs to be done after calculating t_z (the coordinate within the
     // cell) because delta_z is allowed to be less than 0 or greater than ncz.
-    corner_zind = ((corner_zind % ncz) + ncz) % ncz;
+    corner_zind = bout::details::mod(corner_zind, ncz);
 
     // Convert z-index to Ind3D
-    k_corner[i.ind] = Ind3D((x * ncy + y) * ncz + corner_zind, ncy, ncz);
+    k_corner[i.ind] = delta_z.indexAt(x, y, corner_zind);
 
     // Check that t_z is in range
     if ((t_z < 0.0) || (t_z > 1.0)) {
