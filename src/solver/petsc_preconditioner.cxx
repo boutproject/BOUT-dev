@@ -99,6 +99,7 @@ PetscErrorCode PetscPreconditioner::createJacobianPattern(Field3D& index,
                                                           Options& options,
                                                           PetscInt nlocal, int n2d,
                                                           int n3d, MPI_Comm comm) {
+  PetscFunctionBegin;
   reset();
 
   // Use global mesh for now

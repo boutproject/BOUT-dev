@@ -115,6 +115,8 @@ PetscErrorCode withOptionalSubvectors(Func operation, IS indices, Args... args) 
 }
 
 PetscErrorCode snesPCapply(PC pc, Vec x, Vec y) {
+  PetscFunctionBegin;
+
   // Get the context
   SNESSolver* s;
   PetscCall(PCShellGetContext(pc, reinterpret_cast<void**>(&s)));
@@ -1943,6 +1945,7 @@ namespace {
 ///   Jac)
 PetscErrorCode ComputeJacobianScaledColor(SNES snes, Vec x1, Mat Jac, Mat Jac_new,
                                           void* ctx) {
+  PetscFunctionBegin;
   PetscErrorCode err = SNESComputeJacobianDefaultColor(snes, x1, Jac, Jac_new, ctx);
   CHKERRQ(err);
 
@@ -1964,6 +1967,7 @@ PetscErrorCode ComputeJacobianScaledColor(SNES snes, Vec x1, Mat Jac, Mat Jac_ne
 
 PetscErrorCode ComputeJacobianDefaultMaybeExport(SNES snes, Vec x1, Mat Jac, Mat Jac_new,
                                                  void* ctx) {
+  PetscFunctionBegin;
   const PetscErrorCode err = SNESComputeJacobianDefault(snes, x1, Jac, Jac_new, ctx);
   CHKERRQ(err);
 
