@@ -74,6 +74,9 @@ public:
   ///
   /// Note that because FCI never shifts Y, \p iy is a _local_ index, whereas \p
   /// ix, \p iz are _global mesh_ indices
+  ///
+  /// Also note that in the mesh, Z doesn't have boundary/guard cells, whereas
+  /// the local index _does_ have guard cells
   int fromMeshToGlobal(int ix, int iy, int iz) const {
     // We first need to work out which (x, y, z) processor owns the mesh index (ix, iy, iz).
     // Then we convert (ix, iy, iz) to a local index and convert that to the global matrix index.
@@ -98,7 +101,7 @@ public:
     iz = mod(iz, global_nz);
     const int pez = iz / lnz;
     // local z index on processor pez
-    const int ilocalz = iz - (pez * lnz) + zstart;
+    const int ilocalz = iz - (pez * lnz);
 
     return fromLocalToGlobal(ilocalx, ilocaly, ilocalz, pex, pey, pez);
   }
@@ -149,6 +152,14 @@ XZHermiteSplineBase<monotonic, imp_type>::XZHermiteSplineBase(int y_offset, Mesh
                        ? options
                        : &Options::root()
                              ["mesh:paralleltransform:xzinterpolation:hermitespline"])) {
+
+  if constexpr (imp_type == bout::details::implementation_type::new_weights) {
+    if (localmesh->zstart < 2) {
+      throw BoutException("hermitespline using 4-point stencil requires at least 2 "
+                          "guards cells in Z (found {})",
+                          localmesh->zstart);
+    }
+  }
 
   if constexpr (monotonic) {
     if (options == nullptr) {
@@ -230,6 +241,7 @@ void XZHermiteSplineBase<monotonic, imp_type>::calcWeights(
 
   [[maybe_unused]] const int y_global_offset =
       localmesh->getYProcIndex() * (localmesh->yend - localmesh->ystart + 1);
+
 #if BOUT_HAS_PETSC
   BOUT_FOR_SERIAL(i, getRegion(region)) {
 #else
@@ -518,6 +530,8 @@ Field3D XZHermiteSplineBase<monotonic, imp_type>::interpolate(
     Field3D fx = bout::derivatives::index::DDX(f, CELL_DEFAULT, "DEFAULT", region2);
     Field3D fz = bout::derivatives::index::DDZ(f, CELL_DEFAULT, "DEFAULT", region2);
     Field3D fxz = bout::derivatives::index::DDZ(fx, CELL_DEFAULT, "DEFAULT", region2);
+
+    localmesh->communicateZ(fx, fz, fxz);
 
     BOUT_FOR(i, getRegion(region)) {
       const auto iyp = i.yp(y_offset);
