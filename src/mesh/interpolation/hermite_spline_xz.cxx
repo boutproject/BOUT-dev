@@ -33,13 +33,14 @@
 #include "bout/index_derivs_interface.hxx"
 #include "bout/interpolation_xz.hxx"
 #include "bout/mask.hxx"
+#include "bout/output_bout_types.hxx"
 #include "bout/paralleltransform.hxx"
 #include "bout/region.hxx"
 
 #include "fmt/format.h"
-#include "fmt/ranges.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -214,8 +215,6 @@ void XZHermiteSplineBase<monotonic, imp_type>::calcWeights(
     const Field3D& delta_x, const Field3D& delta_z,
     [[maybe_unused]] const std::string& region) {
 
-  const int ny = localmesh->LocalNy;
-  const int nz = localmesh->LocalNz;
   // Global grid size including the boundary guard cells (which are actually
   // periodic, but we still need to count them), because we need to enforce the
   // interpolating indices to be in [0, zend]. This means that delta_x/z need to
@@ -353,7 +352,8 @@ void XZHermiteSplineBase<monotonic, imp_type>::calcWeights(
       newWeights[5][i] += h11_x[i] * h11_z[i] / 4;
       if (imp_type == bout::details::implementation_type::petsc) {
 #if BOUT_HAS_PETSC
-        PetscInt idxn[1] = {conv.fromLocalToGlobal(x, y + y_offset, z)};
+        std::array<PetscInt, 1> idxn = {
+            conv.fromLocalToGlobal(i.x(), y + y_offset, i.z())};
 
         for (int j = 0; j < 4; ++j) {
           std::array<PetscInt, 4> idxm{};
