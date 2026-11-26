@@ -11,7 +11,10 @@
 # two processors. For every cell the forward and backward parallel slices
 # and Grad_par must agree to round-off, and the slices must match the field
 # evaluated at the shifted points. The shift, and the twist at the cut,
-# each change the slices by order one.
+# each change the slices by order one. The mapped cells have a dx that
+# varies between flux surfaces: the area of a y face must be the cell's
+# own dx dz, and a grid whose dx differs between a cell and its
+# neighbour along the field must be refused.
 #
 # Open field lines: the same cells with targets after the last and before
 # the first y (marked as outer going forward, as inner going backward) and
@@ -33,7 +36,7 @@ import shutil
 
 import numpy as np
 from boutdata.collect import collect
-from boututils.run_wrapper import build_and_log, launch_safe
+from boututils.run_wrapper import build_and_log, launch, launch_safe
 from netCDF4 import Dataset
 
 NX, NY, NZ = 4, 8, 16
@@ -58,6 +61,11 @@ def q(x):
 def zshift(x, y):
     """Sheared, and not periodic: it grows by 2 pi q(x) per poloidal turn"""
     return q(x) * y + 0.7 * (x + 1) * np.sin(y)
+
+
+def dx(x):
+    """Radial spacing of the mapped grids: varies between flux surfaces"""
+    return 1 + 0.2 * x
 
 
 # Cell indices; along a field line y continues past the branch cut
@@ -103,6 +111,9 @@ def uniform_metric(ncells, dy):
         if var not in ("dx", "d2x", "d2y"):
             values[f"forward_{var}"] = values[var]
             values[f"backward_{var}"] = values[var]
+    # B_y at the centre and the y faces, for the areas of the y faces
+    for var in ("By", "By_cell_ylow", "By_cell_yhigh"):
+        values[var] = np.ones((ncells, 1))
     return values
 
 
@@ -127,6 +138,7 @@ def make_grids():
     # The same cells, shuffled along x with y of size 1
     position, xs, ys = shuffle(NY, seed=3)
     values = uniform_metric(NX * NY, DY) | {"f_test": F[xs, ys][:, None, :]}
+    values["dx"] = dx(xs)[:, None]
     for name, step in (("forward", 1), ("backward", -1)):
         values[f"pmap_{name}_x"] = position[xs * NY + (ys + step) % NY][:, None]
         values[f"pmap_{name}_y"] = np.zeros((NX * NY, 1))
@@ -159,7 +171,7 @@ def run(name, nproc, args):
     assert status == 0, out
     result = {
         var: collect(var, path=name, info=False, xguards=False, yguards=False)
-        for var in ("f_up", "f_down", "grad_par")
+        for var in ("f_up", "f_down", "grad_par", "area_ylow")
     }
     return result | {var: int(collect(var, path=name, info=False)) for var in COUNTS}
 
@@ -250,6 +262,29 @@ def test_shiftedcell():
                 if error > TOLERANCE:
                     failures.append(f"{label}: {var} differs by {error:.2e}")
             check_points(label, mapped, points)
+            # The area of a y face is the cell's own dx dz (unit metric and B_y)
+            area = dx(xs)[:, None] * 2 * np.pi / NZ
+            error = np.max(np.abs(mapped["area_ylow"][:, 0, :] - area))
+            print(f"{label}: y face area differs by {error:.2e}")
+            if error > TOLERANCE:
+                failures.append(f"{label}: y face area differs by {error:.2e}")
+
+    # The area of a y face is taken from the cell on one side, so a cell
+    # whose dx differs from its neighbours' must be refused
+    shutil.copy("mapped.nc", "mapped_bad_dx.nc")
+    with Dataset("mapped_bad_dx.nc", "a") as d:
+        d["dx"][0, 0] = 1.5 * d["dx"][0, 0]
+    path = pathlib.Path("mapped_bad_dx")
+    path.mkdir(exist_ok=True)
+    shutil.copy("data/BOUT.inp", path)
+    status, out = launch(
+        f"./test_shiftedcell -d {path} mesh:file=mapped_bad_dx.nc "
+        "mesh:paralleltransform:type=shiftedcell",
+        nproc=1,
+        pipe=True,
+    )
+    if status == 0 or "the y faces need the same dx" not in out:
+        failures.append("a dx that differs between neighbours was not refused")
     assert not failures, failures
 
 

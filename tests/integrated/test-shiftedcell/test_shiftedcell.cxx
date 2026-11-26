@@ -5,7 +5,8 @@
 // cells can be compared cell by cell. Where field lines end on targets, a
 // parallel Dirichlet condition sets the slices; the number of target points
 // in each kind of parallel boundary region, and the number the default y
-// boundary iterator visits, are written too.
+// boundary iterator visits, are written too, and the area of the lower y
+// face of each cell.
 
 #include "bout/bout.hxx"
 #include "bout/boutcomm.hxx"
@@ -53,6 +54,7 @@ int main(int argc, char** argv) {
     dump["f_up"] = up;
     dump["f_down"] = down;
     dump["grad_par"] = Grad_par(f);
+    dump["area_ylow"] = f.getCoordinates()->cell_area_ylow();
 
     for (const auto type : {BoundaryParType::xin_fwd, BoundaryParType::xin_bwd,
                             BoundaryParType::xout_fwd, BoundaryParType::xout_bwd}) {
