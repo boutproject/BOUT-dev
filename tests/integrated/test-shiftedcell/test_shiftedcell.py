@@ -20,6 +20,13 @@
 # extrapolation through the boundary value half a cell away, of second
 # order for the cell with two targets, and the target points must be in
 # the expected boundary regions.
+#
+# Single null: a tokamak-like grid with a core (closed field lines, twist
+# at the branch cut), a private flux region below the X-point and a scrape
+# off layer, recast as above with the neighbours of BOUT++'s single-null
+# topology and both targets marked as outer. ShiftedMetric on the
+# structured grid and the map must both match the field at the shifted
+# points, and the map the boundary condition at the targets.
 
 import pathlib
 import shutil
@@ -59,17 +66,44 @@ Z = np.arange(NZ) * 2 * np.pi / NZ
 F = field(X[..., None], J[..., None] * DY, Z)
 
 
-def write(name, nx, ny, values, shift_angle):
+def write(name, nx, ny, values, shift_angle, topology=None):
     with Dataset(name, "w") as d:
         d.createDimension("x", nx)
         d.createDimension("y", ny)
         d.createDimension("z", NZ)
-        for var, value in (("nx", nx), ("ny", ny), ("nz", NZ)):
+        integers = {"nx": nx, "ny": ny, "nz": NZ} | (topology or {})
+        for var, value in integers.items():
             d.createVariable(var, "i4")[...] = value
         d.createVariable("ShiftAngle", "f8", ("x",))[...] = shift_angle
         for var, value in values.items():
             dims = ("x", "y", "z")[: np.ndim(value)]
             d.createVariable(var, "f8", dims)[...] = value
+
+
+def shuffle(ny, seed):
+    """A random order of the NX * ny cells along x: cell number x * ny + y
+    is stored at position[x * ny + y], and xs, ys are the structured
+    indices of the stored cells"""
+    order = np.random.default_rng(seed).permutation(NX * ny)
+    xs, ys = np.divmod(order, ny)
+    return np.argsort(order), xs, ys
+
+
+def uniform_metric(ncells, dy):
+    """A uniform metric for cells stored along x, with y of size 1. With an
+    FCI-like transform BOUT++ also reads the metric in the parallel slices
+    (the neighbours' values). Everything is 2D (x, y): the grid file stays
+    the size of an axisymmetric one"""
+    uniform = {"dx": 1, "d2x": 0, "d2y": 0, "g_11": 1, "g_22": 1, "g_33": 1}
+    uniform |= {"g_13": 0, "g11": 1, "g22": 1, "g33": 1, "g13": 0, "Bxy": 1}
+    uniform |= {"dy": dy}
+    values = {}
+    for var, value in uniform.items():
+        values[var] = np.full((ncells, 1), float(value))
+        if var not in ("dx", "d2x", "d2y"):
+            values[f"forward_{var}"] = values[var]
+            values[f"backward_{var}"] = values[var]
+    return values
 
 
 def make_grids():
@@ -91,23 +125,8 @@ def make_grids():
         2 * np.pi * q(np.arange(NX)),
     )
     # The same cells, shuffled along x with y of size 1
-    rng = np.random.default_rng(3)
-    order = rng.permutation(NX * NY)  # order[u] = structured cell number x*NY + y
-    position = np.argsort(order)  # position[x*NY + y] = u
-    xs, ys = np.divmod(order, NY)
-    # Everything but the test field is 2D (x, y): the grid file stays the
-    # size of an axisymmetric one
-    values = {"f_test": F[xs, ys][:, None, :]}
-    # With an FCI-like transform BOUT++ reads the metric in the parallel
-    # slices too: the neighbours' values, here the same uniform metric
-    uniform = {"dx": 1, "d2x": 0, "d2y": 0, "g_11": 1, "g_22": 1, "g_33": 1}
-    uniform |= {"g_13": 0, "g11": 1, "g22": 1, "g33": 1, "g13": 0, "Bxy": 1}
-    uniform |= {"dy": DY}
-    for var, value in uniform.items():
-        values[var] = np.full((NX * NY, 1), float(value))
-        if var not in ("dx", "d2x", "d2y"):
-            values[f"forward_{var}"] = values[var]
-            values[f"backward_{var}"] = values[var]
+    position, xs, ys = shuffle(NY, seed=3)
+    values = uniform_metric(NX * NY, DY) | {"f_test": F[xs, ys][:, None, :]}
     for name, step in (("forward", 1), ("backward", -1)):
         values[f"pmap_{name}_x"] = position[xs * NY + (ys + step) % NY][:, None]
         values[f"pmap_{name}_y"] = np.zeros((NX * NY, 1))
@@ -231,4 +250,128 @@ def test_shiftedcell():
                 if error > TOLERANCE:
                     failures.append(f"{label}: {var} differs by {error:.2e}")
             check_points(label, mapped, points)
+    assert not failures, failures
+
+
+# Single null, 4 x 12 cells: inside the separatrix (x < IXSEPS1) the inner
+# leg (y <= JYSEPS1_1) and the outer leg (y > JYSEPS2_2) form the private
+# flux region below the X-point, and the core in between is closed, with a
+# twist at its branch cut. BOUT++ connects these regions only at processor
+# boundaries in y, so ShiftedMetric runs on SN_NYPE processors in y.
+SN_NY, SN_NYPE = 12, 3
+IXSEPS1, JYSEPS1_1, JYSEPS2_2 = 2, 3, 7
+SN_DY = 2 * np.pi / SN_NY
+
+
+def sn_zshift(x, j):
+    return 0.4 * (x + 1) * j + 0.7 * np.sin(j * SN_DY + x)
+
+
+def single_null_neighbours(step):
+    """For each cell (x, y): the y of its neighbour along y + step in
+    BOUT++'s single-null topology (-1 at a target), and the toroidal angle
+    the field line advances to it"""
+    x, j = np.meshgrid(np.arange(NX), np.arange(SN_NY), indexing="ij")
+    inside = x < IXSEPS1
+    core = inside & (j > JYSEPS1_1) & (j <= JYSEPS2_2)
+    yn = j + step
+    if step == 1:
+        cut = core & (j == JYSEPS2_2)
+        yn[cut] = JYSEPS1_1 + 1
+        yn[inside & (j == JYSEPS1_1)] = JYSEPS2_2 + 1  # inner leg to outer leg
+    else:
+        cut = core & (j == JYSEPS1_1 + 1)
+        yn[cut] = JYSEPS2_2
+        yn[inside & (j == JYSEPS2_2 + 1)] = JYSEPS1_1  # outer leg to inner leg
+    target = (yn < 0) | (yn >= SN_NY)
+    yn = np.where(target, -1, yn)
+    twist = np.where(cut, step * 2 * np.pi * q(x), 0.0)
+    dzeta = sn_zshift(x, yn) - sn_zshift(x, j) + twist
+    return yn, np.where(target, 0.0, dzeta)
+
+
+def make_single_null():
+    x, j = np.meshgrid(np.arange(NX), np.arange(SN_NY), indexing="ij")
+    f = field(x[..., None], j[..., None] * SN_DY, Z)
+    topology = {"ixseps1": IXSEPS1, "ixseps2": NX, "jyseps1_1": JYSEPS1_1}
+    topology |= {"jyseps2_1": SN_NY // 2, "jyseps1_2": SN_NY // 2}
+    topology |= {"jyseps2_2": JYSEPS2_2, "ny_inner": SN_NY // 2}
+    write(
+        "single_null.nc",
+        NX,
+        SN_NY,
+        {
+            "dx": np.ones(x.shape),
+            "dy": np.full(x.shape, SN_DY),
+            "d2x": np.zeros(x.shape),
+            "d2y": np.zeros(x.shape),
+            "zShift": sn_zshift(x, j),
+            "f_test": f,
+        },
+        2 * np.pi * q(np.arange(NX)),
+        topology,
+    )
+    ncells = NX * SN_NY
+    position, xs, ys = shuffle(SN_NY, seed=5)
+    values = uniform_metric(ncells, SN_DY) | {"f_test": f[xs, ys][:, None, :]}
+    for name, step in (("forward", 1), ("backward", -1)):
+        yn, dzeta = (a[xs, ys] for a in single_null_neighbours(step))
+        # Both targets outer, so that the default y boundary iterator visits them
+        neighbour = np.where(yn < 0, ncells, position[xs * SN_NY + yn])
+        values[f"pmap_{name}_x"] = neighbour[:, None]
+        values[f"pmap_{name}_y"] = np.zeros((ncells, 1))
+        values[f"pmap_{name}_dzeta"] = dzeta[:, None]
+    write("single_null_mapped.nc", ncells, 1, values, np.zeros(ncells))
+    return f, xs, ys
+
+
+def test_shiftedcell_single_null():
+    f, xs, ys = make_single_null()
+    build_and_log("ShiftedCell")
+
+    x = np.broadcast_to(np.arange(NX)[:, None], (NX, SN_NY))
+    expected = {}
+    targets = {}
+    for var, step in (("f_up", 1), ("f_down", -1)):
+        yn, dzeta = single_null_neighbours(step)
+        yn_angle = (np.maximum(yn, 0) * SN_DY)[..., None]
+        expected[var] = field(x[..., None], yn_angle, Z + dzeta[..., None])
+        targets[var] = (yn < 0)[..., None]
+
+    failures = []
+    structured = run("single_null", SN_NYPE, f"NYPE={SN_NYPE} mesh:file=single_null.nc")
+    for var in ("f_up", "f_down"):
+        # Away from the targets, where ShiftedMetric's slices use y guard cells
+        difference = np.abs(structured[var] - expected[var])
+        error = np.max(np.where(targets[var], 0.0, difference))
+        print(f"single null, ShiftedMetric: {var} differs by {error:.2e}")
+        if error > TOLERANCE:
+            failures.append(f"ShiftedMetric {var} differs by {error:.2e}")
+
+    # On the map, the third-order Dirichlet condition at the targets
+    along = dict(expected)
+    for var, other in (("f_up", "f_down"), ("f_down", "f_up")):
+        o3 = 8 / 3 * TARGET_VALUE - 2 * f + along[other] / 3
+        expected[var] = np.where(targets[var], o3, along[var])
+    expected["grad_par"] = (expected["f_up"] - expected["f_down"]) / (2 * SN_DY)
+    points = NX * NZ
+    expected_points = {"points_xin_fwd": 0, "points_xin_bwd": 0}
+    expected_points |= {"points_xout_fwd": points, "points_xout_bwd": points}
+    expected_points |= {"ybndry_up": points, "ybndry_down": points}
+    for nproc in (1, 2):
+        mapped = run(
+            f"single_null_mapped_np{nproc}",
+            nproc,
+            f"NXPE={nproc} mesh:file=single_null_mapped.nc "
+            "mesh:paralleltransform:type=shiftedcell",
+        )
+        label = f"single null map, {nproc} rank(s)"
+        for var in ("f_up", "f_down", "grad_par"):
+            error = np.max(np.abs(mapped[var][:, 0, :] - expected[var][xs, ys]))
+            print(f"{label}: {var} differs by {error:.2e}")
+            if error > TOLERANCE:
+                failures.append(f"{label}: {var} differs by {error:.2e}")
+        found = {var: mapped[var] for var in COUNTS}
+        if found != expected_points:
+            failures.append(f"{label}: target points {found}, not {expected_points}")
     assert not failures, failures
