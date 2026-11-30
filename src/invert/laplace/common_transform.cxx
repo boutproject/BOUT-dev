@@ -12,7 +12,6 @@
 #include "bout/mesh.hxx"
 #include "bout/openmpwrap.hxx"
 #include "bout/utils.hxx"
-
 #if BOUT_HAS_CUDA
 #include <cuComplex.h>
 #include <cuda_runtime.h>
