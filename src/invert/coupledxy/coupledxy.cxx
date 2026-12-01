@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+#include <bout/build_defines.hxx>
+#include <bout/invert/coupledxy.hxx>
+
+#if BOUT_HAS_PETSC
+#include <bout/petsclib.hxx>
+#include <bout/boutcomm.hxx>
+#include <bout/globalindexer.hxx>
+#include <bout/petsc_interface.hxx>
+#include <bout/sys/uncopyable.hxx>
+
+#include <algorithm>
+#include <exception>
+#include <utility>
+#include <vector>
+
+namespace {
+struct PetscSystem : CoupledXY::Matrix, private Uncopyable {
+  PetscSystem(const GlobalIndexer<Field2D>& index, int fields)
+      : index(index), fields(fields) {}
+  ~PetscSystem() override {
+    KSPDestroy(&ksp);
+    VecDestroy(&rhs);
+    VecDestroy(&solution);
+    MatDestroy(&matrix);
+  }
+
+  void initialise(PetscLib& lib) {
+    const PetscInt cells = index.size();
+    BOUT_DO_PETSC(MatCreate(BoutComm::get(), &matrix));
+    BOUT_DO_PETSC(MatSetSizes(matrix, cells * fields, cells * fields, PETSC_DETERMINE,
+                              PETSC_DETERMINE));
+    BOUT_DO_PETSC(MatSetBlockSize(matrix, fields));
+    BOUT_DO_PETSC(MatSetType(matrix, MATAIJ));
+    // Allow e.g. mat_type = baij, whose point-block ILU suits strongly coupled fields
+    lib.setOptionsFromInputFile(matrix);
+
+    // Preallocate one fields x fields block per distinct neighbour that is an
+    // unknown, split by whether its rows are owned by this rank.
+    const int first = index.getGlobalStart();
+    std::vector<PetscInt> local(cells, 0), remote(cells, 0);
+    BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
+      // A neighbour may repeat, e.g. both Y neighbours with two periodic Y cells
+      std::array<int, 5> columns{};
+      std::size_t count = 0;
+      for (const auto& j : CoupledXY::points(i)) {
+        const int global = index.getGlobal(j);
+        if (global >= 0
+            && std::find(columns.begin(), columns.begin() + count, global)
+                   == columns.begin() + count) {
+          columns[count++] = global;
+        }
+      }
+      const int row = index.getGlobal(i) - first;
+      for (std::size_t k = 0; k < count; ++k) {
+        ++((columns[k] >= first && columns[k] < first + cells) ? local : remote)[row];
+      }
+    }
+    // The upper-triangular counts (SBAIJ only) reuse the full counts as a bound
+    BOUT_DO_PETSC(MatXAIJSetPreallocation(matrix, fields, local.data(), remote.data(),
+                                          local.data(), remote.data()));
+    BOUT_DO_PETSC(MatSetOption(matrix, MAT_NEW_NONZERO_ALLOCATION_ERR, PETSC_FALSE));
+    BOUT_DO_PETSC(MatCreateVecs(matrix, &solution, &rhs));
+    BOUT_DO_PETSC(VecSet(solution, 0.0));
+    BOUT_DO_PETSC(KSPCreate(BoutComm::get(), &ksp));
+    lib.setOptionsFromInputFile(ksp);
+  }
+
+  void add(Ind2D i, int equation, int variable, const CoupledXY::Stencil& weights,
+           BoutReal scale) override {
+    const PetscInt row = checkedRow(i, equation, variable);
+    const auto neighbours = CoupledXY::points(i);
+    std::array<PetscInt, 5> columns;
+    std::array<PetscScalar, 5> values;
+    PetscInt count = 0;
+    for (size_t side = 0; side < weights.size(); ++side) {
+      const auto global = index.getGlobal(neighbours[side]);
+      if (global < 0) {
+        if (weights[side] != 0.0) {
+          throw BoutException("CoupledXY: nonzero coefficient points outside the domain");
+        }
+        continue;
+      }
+      // Insert explicit zeros too: a coefficient that is zero now may be nonzero
+      // on the next setCoefs, and a changing pattern forces reallocation and a
+      // fresh symbolic factorisation.
+      columns[count] = PetscInt{global} * fields + variable;
+      values[count++] = scale * weights[side];
+    }
+    BOUT_DO_PETSC(MatSetValues(matrix, 1, &row, count, columns.data(), values.data(),
+                               ADD_VALUES));
+  }
+
+  void add(Ind2D i, int equation, int variable, BoutReal value) override {
+    const PetscInt row = checkedRow(i, equation, variable);
+    const PetscInt column = PetscInt{index.getGlobal(i)} * fields + variable;
+    const PetscScalar scalar = value;
+    BOUT_DO_PETSC(MatSetValues(matrix, 1, &row, 1, &column, &scalar, ADD_VALUES));
+  }
+
+  /// Put every locally owned row's diagonal in the pattern. ILU, LU, Jacobi and
+  /// SOR all reject a matrix with a structurally missing diagonal entry.
+  void addDiagonalPattern() {
+    BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
+      for (int f = 0; f < fields; ++f) {
+        add(i, f, f, 0.0);
+      }
+    }
+  }
+
+  PetscInt checkedRow(Ind2D i, int equation, int variable) const {
+    const auto* mesh = index.getMesh();
+    if (equation < 0 || equation >= fields || variable < 0 || variable >= fields
+        || i.x() < mesh->xstart || i.x() > mesh->xend || i.y() < mesh->ystart
+        || i.y() > mesh->yend) {
+      throw BoutException("CoupledXY: invalid block ({}, {}) or nonlocal row at {}",
+                          equation, variable, i.ind);
+    }
+    return PetscInt{index.getGlobal(i)} * fields + equation;
+  }
+
+  /// Interleave the fields in the same order for local vectors and global matrix rows.
+  PetscInt localOffset(Ind2D i) const {
+    return PetscInt{index.getGlobal(i) - index.getGlobalStart()} * fields;
+  }
+
+  const GlobalIndexer<Field2D>& index;
+  const int fields;
+  Mat matrix{nullptr};
+  Vec rhs{nullptr}, solution{nullptr};
+  KSP ksp{nullptr};
+};
+
+class PetscCoupledXY : public CoupledXY {
+public:
+  PetscCoupledXY(Mesh* mesh, Options* options, std::string prefix)
+      : lib(options, std::move(prefix)), index(mesh),
+        accept_iteration_limit(
+            (*options)["accept_iteration_limit"]
+                .doc("Return the last iterate instead of throwing when the Krylov "
+                     "solver reaches its iteration limit, e.g. for an inexact solve "
+                     "inside a preconditioner. Other failures still throw.")
+                .withDefault(false)) {}
+
+  bool isUnknown(Ind2D i) const override { return index.getGlobal(i) >= 0; }
+
+  void setCoefs(int fields, const std::function<void(Matrix&)>& assemble) override {
+    if (fields < 1) {
+      throw BoutException("CoupledXY requires at least one field");
+    }
+    solved = false;
+    auto next = std::move(system);
+    if (!next || next->fields != fields) {
+      next = std::make_unique<PetscSystem>(index, fields);
+      next->initialise(lib);
+    }
+    BOUT_DO_PETSC(MatZeroEntries(next->matrix));
+    // A bad boundary coefficient may occur on only one rank. All ranks must
+    // leave assembly together before entering the collective PETSc calls.
+    std::exception_ptr error;
+    try {
+      next->addDiagonalPattern();
+      assemble(*next);
+    } catch (...) {
+      error = std::current_exception();
+    }
+    int failed = error ? 1 : 0;
+    MPI_Allreduce(MPI_IN_PLACE, &failed, 1, MPI_INT, MPI_MAX, BoutComm::get());
+    if (failed) {
+      if (error) {
+        std::rethrow_exception(error);
+      }
+      throw BoutException("CoupledXY coefficient assembly failed on another rank");
+    }
+    BOUT_DO_PETSC(MatAssemblyBegin(next->matrix, MAT_FINAL_ASSEMBLY));
+    BOUT_DO_PETSC(MatAssemblyEnd(next->matrix, MAT_FINAL_ASSEMBLY));
+    BOUT_DO_PETSC(KSPSetOperators(next->ksp, next->matrix, next->matrix));
+    system = std::move(next);
+  }
+
+  std::vector<Field2D> solve(const std::vector<Field2D>& rhs) override {
+    if (!system || static_cast<int>(rhs.size()) != system->fields) {
+      throw BoutException("CoupledXY: supply one RHS per field after calling setCoefs");
+    }
+    solved = false;
+    std::vector<Field2D> result;
+    result.reserve(rhs.size());
+    for (const auto& field : rhs) {
+      if (field.getMesh() != index.getMesh() || field.getLocation() != CELL_CENTRE
+          || !field.isAllocated()) {
+        throw BoutException("CoupledXY requires allocated cell-centred RHS on its mesh");
+      }
+      result.emplace_back(zeroFrom(field));
+    }
+    PetscScalar* b;
+    BOUT_DO_PETSC(VecGetArray(system->rhs, &b));
+    BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
+      const auto offset = system->localOffset(i);
+      for (int f = 0; f < system->fields; ++f) {
+        b[offset + f] = rhs[f][i];
+      }
+    }
+    BOUT_DO_PETSC(VecRestoreArray(system->rhs, &b));
+    BOUT_DO_PETSC(KSPSolve(system->ksp, system->rhs, system->solution));
+    KSPConvergedReason reason;
+    BOUT_DO_PETSC(KSPGetConvergedReason(system->ksp, &reason));
+    // The reason is the same on every rank, so all ranks throw together
+    if (reason <= 0 && !(reason == KSP_DIVERGED_ITS && accept_iteration_limit)) {
+      throw BoutException("CoupledXY solve failed to converge (KSP reason {}: {})",
+                          static_cast<int>(reason), KSPConvergedReasons[reason]);
+    }
+    const PetscScalar* x;
+    BOUT_DO_PETSC(VecGetArrayRead(system->solution, &x));
+    BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
+      const auto offset = system->localOffset(i);
+      for (int f = 0; f < system->fields; ++f) {
+        result[f][i] = PetscRealPart(x[offset + f]);
+      }
+    }
+    BOUT_DO_PETSC(VecRestoreArrayRead(system->solution, &x));
+    solved = true;
+    return result;
+  }
+
+  BoutReal relativeResidual() const override {
+    if (!solved) {
+      throw BoutException("CoupledXY: no solution for the current coefficients");
+    }
+    bout::petsc::UniqueVec residual{new Vec{nullptr}};
+    BOUT_DO_PETSC(KSPBuildResidual(system->ksp, nullptr, nullptr, residual.get()));
+    PetscReal rnorm, bnorm;
+    BOUT_DO_PETSC(VecNorm(*residual, NORM_2, &rnorm));
+    BOUT_DO_PETSC(VecNorm(system->rhs, NORM_2, &bnorm));
+    return bnorm > 0.0 ? rnorm / bnorm : rnorm;
+  }
+
+private:
+  PetscLib lib;
+  GlobalIndexer<Field2D> index;
+  const bool accept_iteration_limit;
+  std::unique_ptr<PetscSystem> system;
+  bool solved{false};
+};
+
+CoupledXYFactory::RegisterInFactory<PetscCoupledXY> register_petsc("petsc");
+} // namespace
+#else
+namespace {
+CoupledXYFactory::RegisterUnavailableInFactory register_petsc(
+    "petsc", "BOUT++ was not configured with PETSc");
+}
+#endif
+
+void CoupledXYFactory::ensureRegistered() {}
+
+std::unique_ptr<CoupledXY> CoupledXY::create(Mesh* mesh, Options* options,
+                                             const std::string& prefix) {
+  return CoupledXYFactory::getInstance().create(mesh ? mesh : bout::globals::mesh,
+                                               options, prefix);
+}
