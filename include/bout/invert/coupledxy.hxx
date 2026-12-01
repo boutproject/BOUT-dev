@@ -1,4 +1,38 @@
-// SPDX-License-Identifier: LGPL-3.0-or-later
+/**************************************************************************
+ * Invert a coupled system of equations in X and Y.
+ *
+ * Equations solved are:
+ *
+ * a u + b v = r_u
+ * c u + d v = r_v
+ * 
+ * Each equation can contain a five-point stencil for each unknown, with 
+ * spatially varying coefficients a, b, c and d.
+ *
+ * Intended for use in physics-based preconditioners. For example, a preconditioner
+ * for the vorticity equation in 3D drift-reduced Braginskii equations can be constructed
+ * by solving a simplified, toroidally-averaged system for the vorticity, parallel electron
+ * momentum and potential. 
+ *
+ **************************************************************************
+ * Copyright 2010-2026 BOUT++ contributors
+
+ * BOUT++ is free software: you can redistribute it and/or modify it under the terms of the 
+ * GNU Lesser General Public License as published by the Free Software Foundation, either version 
+ * 3 of the License, or (at your option) any later version.
+ * 
+ * BOUT++ is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU 
+ * Lesser General Public License for more details.
+ * 
+ * A copy of the LGPL license is in LICENSE. Since this is based on (and refers to) the GPL, this 
+ * is included in LICENSE.GPL.
+ * 
+ * BOUT++ links by default with some GPL licensed libraries. Thus if you compile BOUT++ with any 
+ * of them, BOUT++ will automatically be licensed as GPL. Thus if you want to use BOUT++ with GPL 
+ * non-compatible code, make sure to compile without GPLed code.
+ *
+ **************************************************************************/
 #pragma once
 
 #include <bout/field2d.hxx>
@@ -38,25 +72,16 @@ public:
   /// PETSc settings go in the [petsc] subsection, e.g. [coupledxy:petsc], and
   /// apply to the KSP, PC and matrix (e.g. mat_type = baij). A model may also
   /// supply a stable prefix for native options, e.g. [petsc] wave_ksp_type.
-  /// Set accept_iteration_limit = true, e.g. for an inexact solve inside a
-  /// preconditioner, to return the last iterate when the Krylov solver reaches its
-  /// iteration limit. Other solver failures always throw.
   static std::unique_ptr<CoupledXY> create(Mesh* mesh = nullptr, Options* options = nullptr,
                                            const std::string& prefix = {});
   virtual ~CoupledXY() = default;
 
   /// True for an interior cell or a halo that maps to another interior cell.
   virtual bool isUnknown(Ind2D i) const = 0;
-  /// Replace all coefficients. The callback adds rows for locally owned interior
-  /// cells. Equation and variable indices run from zero to fields - 1.
-  /// Matrix::add is not thread-safe: call it from a serial loop.
-  /// The diagonal entry of every row is always in the sparsity pattern.
+  /// Replace all coefficients
   virtual void setCoefs(int fields, const std::function<void(Matrix&)>& assemble) = 0;
-  /// Solve with the last coefficients. RHS and result follow the same field order.
-  /// Only the interior RHS enters the solve. The returned guard cells are zero.
-  /// Throws if the solve fails (see accept_iteration_limit).
+  /// Solve with the last coefficients
   virtual std::vector<Field2D> solve(const std::vector<Field2D>& rhs) = 0;
-  /// ||b - A x||_2 / ||b||_2 for the last solve (absolute norm if b is zero).
   virtual BoutReal relativeResidual() const = 0;
 };
 
