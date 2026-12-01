@@ -41,6 +41,8 @@
 #include <bout/sys/timer.hxx>
 #include <bout/utils.hxx>
 
+#include "../../../../mesh/interpolation/interp_utils.hxx"
+
 #include <cmath>
 
 using bout::utils::flagSet;
@@ -509,6 +511,7 @@ OperatorStencil<Ind3D> LaplacePetsc3dAmg::getStencil(Mesh* localmesh,
 
   // Get the pattern used for interpolation. This is assumed to be the
   // same across the whole grid.
+  // FIXME: this assumption does not seem valid?
   const auto positions_weights =
       localmesh->getCoordinates()->getParallelTransform().getWeightsForYDownApproximation(
           localmesh->xstart, localmesh->ystart + 1, localmesh->zstart);
@@ -517,10 +520,15 @@ OperatorStencil<Ind3D> LaplacePetsc3dAmg::getStencil(Mesh* localmesh,
       positions_weights.begin(), positions_weights.end(),
       std::back_inserter(interpPattern),
       [localmesh](ParallelTransform::PositionsAndWeights position) -> OffsetInd3D {
-        return {localmesh->xstart - position.i, localmesh->ystart - position.j,
-                ((localmesh->LocalNz - position.k) < position.k)
-                    ? position.k - localmesh->LocalNz
-                    : position.k};
+        // We're trying to get the offset of this (interpolated) position from
+        // our initial position (the arguments to
+        // getWeightsForYDownApproximation). For X and Y, this is easy, but it's
+        // a bit weird for Z because we want the indices essentially in [0, zend],
+        // rather than [zstart, zend] or [0, LocalNz).
+        const auto k = bout::details::mod(position.k, localmesh->GlobalNzNoBoundaries);
+
+        return {position.i - localmesh->xstart, position.j - localmesh->ystart,
+                k - localmesh->zstart};
       });
 
   const OffsetInd3D zero;
