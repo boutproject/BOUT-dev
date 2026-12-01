@@ -164,22 +164,45 @@ Field3D Div_a_Grad_perp(const Field3D& a, const Field3D& f) {
 
   // Z flux exists independently of Y guards or Y derivatives.
   BOUT_FOR(i, yzresult.getRegion("RGN_NOBNDRY")) {
+    const auto ikm = i.zm();
     const auto ikp = i.zp();
-    BoutReal y_correction = 0.0;
-    if (y_derivatives) {
-      const BoutReal coef = g_23.c[i] / (dy.up[i.yp()] + 2. * dy.c[i] + dy.down[i.ym()])
-                            / SQ(J.c[i] * Bxy.c[i]);
-      y_correction = coef
-                     * (f_slice.up[i.yp()] + f_slice.up[ikp.yp()] - f_slice.down[i.ym()]
-                        - f_slice.down[ikp.ym()]);
+
+    const BoutReal cell_area = J.c[i] * dz.c[i];
+    const BoutReal coef =
+        y_derivatives ? g_23.c[i] / (dy.up[i.yp()] + (2. * dy.c[i]) + dy.down[i.ym()])
+                            / SQ(J.c[i] * Bxy.c[i])
+                      : 0.0;
+    const BoutReal f_slice_coeff =
+        y_derivatives ? f_slice.up[i.yp()] - f_slice.down[i.ym()] : 0.0;
+
+    {
+      // Flux between k+1 and k
+      const BoutReal y_correction =
+          y_derivatives
+              ? coef * (f_slice_coeff + f_slice.up[ikp.yp()] - f_slice.down[ikp.ym()])
+              : 0.0;
+
+      const BoutReal fout =
+          0.25 * (a_slice.c[i] + a_slice.c[ikp])
+          * ((J.c[i] * coord->g33()[i]) + (J.c[ikp] * coord->g33()[ikp]))
+          * (((f_slice.c[ikp] - f_slice.c[i]) / dz.c[i]) - y_correction);
+
+      yzresult[i] += fout / cell_area;
     }
+    {
+      // Flux between k and k-1
+      const BoutReal y_correction =
+          y_derivatives
+              ? coef * (f_slice_coeff + f_slice.up[ikm.yp()] - f_slice.down[ikm.ym()])
+              : 0.0;
 
-    const BoutReal fout = 0.25 * (a_slice.c[i] + a_slice.c[ikp])
-                          * (J.c[i] * coord->g33()[i] + J.c[ikp] * coord->g33()[ikp])
-                          * ((f_slice.c[ikp] - f_slice.c[i]) / dz.c[i] - y_correction);
+      const BoutReal fout =
+          0.25 * (a_slice.c[i] + a_slice.c[ikm])
+          * ((J.c[i] * coord->g33()[i]) + (J.c[ikm] * coord->g33()[ikm]))
+          * (((f_slice.c[i] - f_slice.c[ikm]) / dz.c[ikm]) - y_correction);
 
-    yzresult[i] += fout / (J.c[i] * dz.c[i]);
-    yzresult[ikp] -= fout / (J.c[ikp] * dz.c[ikp]);
+      yzresult[i] -= fout / cell_area;
+    }
   }
 
   // Check if we need to transform back
