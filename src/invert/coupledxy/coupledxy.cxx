@@ -15,6 +15,9 @@
 #include <vector>
 
 namespace {
+/// PETSc objects for one system size. Unknowns are interleaved by cell:
+/// global row = (global cell index) * fields + field. Implements Matrix so the
+/// assembly callback writes straight into the PETSc matrix.
 struct PetscSystem : CoupledXY::Matrix, private Uncopyable {
   PetscSystem(const GlobalIndexer<Field2D>& index, int fields)
       : index(index), fields(fields) {}
@@ -26,6 +29,7 @@ struct PetscSystem : CoupledXY::Matrix, private Uncopyable {
   }
 
   void initialise(PetscLib& lib) {
+    // One row per (cell, field) for the locally owned interior cells
     const PetscInt cells = index.size();
     BOUT_DO_PETSC(MatCreate(BoutComm::get(), &matrix));
     BOUT_DO_PETSC(MatSetSizes(matrix, cells * fields, cells * fields, PETSC_DETERMINE,
@@ -59,9 +63,12 @@ struct PetscSystem : CoupledXY::Matrix, private Uncopyable {
     // The upper-triangular counts (SBAIJ only) reuse the full counts as a bound
     BOUT_DO_PETSC(MatXAIJSetPreallocation(matrix, fields, local.data(), remote.data(),
                                           local.data(), remote.data()));
+    // Couplings beyond the preallocation are allowed, just slower
     BOUT_DO_PETSC(MatSetOption(matrix, MAT_NEW_NONZERO_ALLOCATION_ERR, PETSC_FALSE));
+    // Vectors share the matrix layout and block size
     BOUT_DO_PETSC(MatCreateVecs(matrix, &solution, &rhs));
     BOUT_DO_PETSC(VecSet(solution, 0.0));
+    // Krylov solver and preconditioner, configured from the [petsc] options
     BOUT_DO_PETSC(KSPCreate(BoutComm::get(), &ksp));
     lib.setOptionsFromInputFile(ksp);
   }
@@ -73,6 +80,8 @@ struct PetscSystem : CoupledXY::Matrix, private Uncopyable {
     std::array<PetscInt, 5> columns;
     std::array<PetscScalar, 5> values;
     PetscInt count = 0;
+    // Map each neighbour to its column in the `variable` block. Physical guard
+    // cells have no column, so they may only carry a zero weight.
     for (size_t side = 0; side < weights.size(); ++side) {
       const auto global = index.getGlobal(neighbours[side]);
       if (global < 0) {
@@ -108,6 +117,8 @@ struct PetscSystem : CoupledXY::Matrix, private Uncopyable {
     }
   }
 
+  /// Global row of `equation` at cell i. Checks the block indices and that i is
+  /// a locally owned interior cell.
   PetscInt checkedRow(Ind2D i, int equation, int variable) const {
     const auto* mesh = index.getMesh();
     if (equation < 0 || equation >= fields || variable < 0 || variable >= fields
@@ -131,6 +142,9 @@ struct PetscSystem : CoupledXY::Matrix, private Uncopyable {
   KSP ksp{nullptr};
 };
 
+/// CoupledXY backed by PETSc. The GlobalIndexer numbers interior cells across
+/// all ranks; inter-processor guards hold their owner's numbers and physical
+/// guards hold -1.
 class PetscCoupledXY : public CoupledXY {
 public:
   PetscCoupledXY(Mesh* mesh, Options* options, std::string prefix)
@@ -149,6 +163,8 @@ public:
       throw BoutException("CoupledXY requires at least one field");
     }
     solved = false;
+    // Reuse the existing system when the number of fields is unchanged. Zeroing
+    // the entries keeps its sparsity pattern, so PETSc can reuse its storage.
     auto next = std::move(system);
     if (!next || next->fields != fields) {
       next = std::make_unique<PetscSystem>(index, fields);
@@ -172,6 +188,7 @@ public:
       }
       throw BoutException("CoupledXY coefficient assembly failed on another rank");
     }
+    // By default the preconditioner is rebuilt from the new values at the next solve
     BOUT_DO_PETSC(MatAssemblyBegin(next->matrix, MAT_FINAL_ASSEMBLY));
     BOUT_DO_PETSC(MatAssemblyEnd(next->matrix, MAT_FINAL_ASSEMBLY));
     BOUT_DO_PETSC(KSPSetOperators(next->ksp, next->matrix, next->matrix));
@@ -192,6 +209,7 @@ public:
       }
       result.emplace_back(zeroFrom(field));
     }
+    // Copy the interior RHS into the PETSc vector, interleaving the fields
     PetscScalar* b;
     BOUT_DO_PETSC(VecGetArray(system->rhs, &b));
     BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
@@ -209,6 +227,7 @@ public:
       throw BoutException("CoupledXY solve failed to converge (KSP reason {}: {})",
                           static_cast<int>(reason), KSPConvergedReasons[reason]);
     }
+    // Copy the solution back to the interior; guard cells stay zero
     const PetscScalar* x;
     BOUT_DO_PETSC(VecGetArrayRead(system->solution, &x));
     BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
@@ -226,6 +245,7 @@ public:
     if (!solved) {
       throw BoutException("CoupledXY: no solution for the current coefficients");
     }
+    // b - A x for the KSP's last solution
     bout::petsc::UniqueVec residual{new Vec{nullptr}};
     BOUT_DO_PETSC(KSPBuildResidual(system->ksp, nullptr, nullptr, residual.get()));
     PetscReal rnorm, bnorm;
@@ -242,6 +262,7 @@ private:
   bool solved{false};
 };
 
+// Register the backend; without PETSc it is listed as unavailable instead
 CoupledXYFactory::RegisterInFactory<PetscCoupledXY> register_petsc("petsc");
 } // namespace
 #else
@@ -251,6 +272,7 @@ CoupledXYFactory::RegisterUnavailableInFactory register_petsc(
 }
 #endif
 
+// Defined here so the linker keeps the registration above
 void CoupledXYFactory::ensureRegistered() {}
 
 std::unique_ptr<CoupledXY> CoupledXY::create(Mesh* mesh, Options* options,
