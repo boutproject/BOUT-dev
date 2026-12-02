@@ -5,10 +5,10 @@ Coupled X-Y solver
 
 ``CoupledXY`` solves linear systems of cell-centred ``Field2D`` unknowns,
 such as the reduced systems used in a physics-based preconditioner
-(see :doc:`preconditioning`). To solve 
+(see :doc:`preconditioning`). To solve
 
 .. math::
-  
+
   \begin{aligned}
   a u + b v &= r_u \\
   c u + d v &= r_v
@@ -31,24 +31,24 @@ with spatially varying coefficients, a model can use the following code:
    });
    auto x = solver->solve({r_u, r_v});  // x[0] is u, x[1] is v
 
-The coefficients :math:`a, b, c, d` can be scalars (as above) or five-point 
-stencils, thereby supporting finite difference operations in the equation system 
-being solved. 
+The coefficients :math:`a, b, c, d` can be scalars (as above) or five-point
+stencils, thereby supporting finite difference operations in the equation system
+being solved.
 
 The stencil weights are ordered centre, x-minus, x-plus, y-minus, y-plus.
-For example, ``{2.0, -1.0, -1.0}`` adds a second difference in x. A stencil 
-puts every neighbour that is an unknown into the sparsity pattern, even with 
-a zero weight, so the pattern does not change between ``setCoefs`` calls; 
-pass a scalar instead for a point coupling. Fold physical boundary conditions 
-into the stencil and RHS. ``isUnknown(i.yp())``, for example, includes a 
-neighbour on another rank and excludes a physical guard cell. Returned fields 
+For example, ``{2.0, -1.0, -1.0}`` adds a second difference in x. A stencil
+puts every neighbour that is an unknown into the sparsity pattern, even with
+a zero weight, so the pattern does not change between ``setCoefs`` calls;
+pass a scalar instead for a point coupling. Fold physical boundary conditions
+into the stencil and RHS. ``isUnknown(i.yp())``, for example, includes a
+neighbour on another rank and excludes a physical guard cell. Returned fields
 have zero guard cells. Communicate them before taking a spatial derivative.
 
 Physics example
 ----------------
-The purpose of this interface is to facilitate advanced preconditioning schemes, 
-where it is sometimes useful to solve a reduced set of equations (containing the 
-stiff terms) to approximate the complete set solved by CVODE. As an example, in 
+The purpose of this interface is to facilitate advanced preconditioning schemes,
+where it is sometimes useful to solve a reduced set of equations (containing the
+stiff terms) to approximate the complete set solved by CVODE. As an example, in
 the 3D drift-reduced Braginskii equations the block consisting of
 
 .. math::
@@ -59,11 +59,11 @@ the 3D drift-reduced Braginskii equations the block consisting of
   \varpi&= \nabla \cdot \left[ \frac{A}{B^2} \nabla_\perp \left( \phi + p_i \right)  \right]
   \end{aligned}
 
-contains the electrostatic Shear Alfven wave, which is numerically stiff. Here, 
-:math:`nv` is the parallel electron momentum, :math:`\phi` is the potential and 
+contains the electrostatic Shear Alfven wave, which is numerically stiff. Here,
+:math:`nv` is the parallel electron momentum, :math:`\phi` is the potential and
 :math:`\varpi` is the vorticity.
 
-In solving this sub-system via Newton iteration (i.e. :math:`(I-\gamma J) \delta y = r`), 
+In solving this sub-system via Newton iteration (i.e. :math:`(I-\gamma J) \delta y = r`),
 it is possible via linearisation and toroidal averaging to reduce this to
 
 .. math::
@@ -73,12 +73,12 @@ it is possible via linearisation and toroidal averaging to reduce this to
   \gamma \frac{m_i}{m_e} \nabla \cdot \left( \mathbf{b} \delta \bar{nv} \right) + L \delta \bar{\phi} &= \bar{r}_{\varpi}
   \end{aligned}
 
-where :math:`\delta X` is the residual of :math:`X`, :math:`\bar{X}` is the toroidal 
-average of :math:`X`, :math:`r_{nv}` and :math:`r_{\varpi}` are the Krylov residuals, 
-and :math:`L=\nabla \cdot \left( \frac{A}{B^2}\nabla_\perp \right)`.  
+where :math:`\delta X` is the residual of :math:`X`, :math:`\bar{X}` is the toroidal
+average of :math:`X`, :math:`r_{nv}` and :math:`r_{\varpi}` are the Krylov residuals,
+and :math:`L=\nabla \cdot \left( \frac{A}{B^2}\nabla_\perp \right)`.
 
-`CoupledXY` can be used to solve this reduced equation set in a preconditioner call and 
-reduce the number of iterations required for convergence of the complete linear solve. 
+`CoupledXY` can be used to solve this reduced equation set in a preconditioner call and
+reduce the number of iterations required for convergence of the complete linear solve.
 
 Solver options
 --------------
