@@ -74,101 +74,97 @@ auto set_stencil(const Mesh& mesh) {
 
 } // namespace
 
+/// Constructor: LaplaceXZpetsc
+/// Purpose:     - Setting inversion solver options
+///              - Setting the solver method
+///              - Setting the preconditioner
+///              - Allocating memory to the matrix A (not expanded in memory)
+///              - Allocating memory to the vectors x and b in Ax=b
+///
+/// A note about the boundary condition:
+/// ====================================
+/// NOTE: All boundaries are currently implemented half between grid points
+///
+/// We set the inner boundary first in the x-array in Ax=b, and the outer
+/// boundary last in the x-array (z is periodic)
+///
+/// The problem at the inner boundaries will be set by
+///
+/// A_{0,j}x_{0,j} + A_{1,j}x_{1,j} = b_{0,j}
+///
+/// Where the indices denote the indicies in the physical grid, and NOT in
+/// the matrix. I.e. the first index refers to the x-index in the grid, and
+/// the second index refers to the z-index in the grid.
+/// The problem at the outer boundaries will be set by
+///
+/// A_{xend,j}x_{xend,j} + A_{xend+1,j}x_{xend+1,j} = b_{xend_1,j}
+///
+/// Determining the boundary conditions:
+/// ====================================
+/// Using x_BC at the value at the boundary, and k as the x index
+///
+/// 2nd order dirichlet:
+/// --------------------
+/// 0.5*x_{k,j} + 0.5*x_{k+1,j} = x_BC
+/// x_BC will be calculated from the grid points of the input "in" (given to
+/// LaplaceXZpetsc::solve) so
+/// 0.5*x_{k,j} + 0.5*x_{k+1,j} = 0.5*in_{k,j} + 0.5*in_{k+1,j}
+/// which we will write as
+///
+/// x_{k,j} + x_{k+1,j} = in_{k,j} + in_{k+1,j}
+///
+/// 2nd order neumann:
+/// --------------------
+/// -(1/dx)*(x_{k,j}) + (1/dx)*x_{k+1,j} = x_BC
+/// x_BC will be calculated from the grid points of the input "in" (given to
+/// LaplaceXZpetsc::solve) so
+///   -(1/dx)*(x_{k,j}) + (1/dx)*x_{k+1,j}
+/// = -(1/dx)*(in_{k,j}) + (1/dx)*in_{k+1,j}
+/// which we will write as
+///
+/// x_{0,j} - x_{1,j} = in_{0,j} - in_{1,j}
+/// - x_{end-1,j} + x_{end,j} = - in_{end-1,j} + in_{end,j}
+///
+/// Notice the change of sign for the inner boundary, which ensures that the
+/// boundary part of main diagonal in the matrix A remains positive
+///
+/// Specification through ghost point:
+/// ----------------------------------
+/// If options are set to use the ghost points of the input, we simply use
+/// x_{k,j} = in_{k,j}
+///
+/// Defualt behaviour:
+/// =================-
+/// If the boundary flags are not:
+/// - xin & xout will be set to 2nd order dirichlet as described above
+///
+/// Current implementations:
+/// ========================
+/// - `INVERT_AC_GRAD`: As "2nd order neumann", but with 0 at the RHS
+/// - `INVERT_SET`: As "Specifiaction through ghost points", where "in" is given by x0
+/// - `INVERT_RHS`: As "Specifiaction through ghost points", where "in" is given by b
 LaplaceXZpetsc::LaplaceXZpetsc(Mesh* m, Options* opt, const CELL_LOC loc)
     : LaplaceXZ(m, opt, loc), lib(opt == nullptr ? &(Options::root()["laplacexz"]) : opt),
       indexConverter(
           std::make_shared<GlobalIndexer<FieldPerp>>(localmesh, set_stencil(*localmesh))),
       coefs_set(false) {
-
-  /* Constructor: LaplaceXZpetsc
-   * Purpose:     - Setting inversion solver options
-   *              - Setting the solver method
-   *              - Setting the preconditioner
-   *              - Allocating memory to the matrix A (not expanded in memory)
-   *              - Allocating memory to the vectors x and b in Ax=b
-   */
-  /* A note about the boundary condition:
-   * ====================================
-   * NOTE: All boundaries are currently implemented half between grid points
-   *
-   * We set the inner boundary first in the x-array in Ax=b, and the outer
-   * boundary last in the x-array (z is periodic)
-   *
-   * The problem at the inner boundaries will be set by
-   *
-   * A_{0,j}x_{0,j} + A_{1,j}x_{1,j} = b_{0,j}
-   *
-   * Where the indices denote the indicies in the physical grid, and NOT in
-   * the matrix. I.e. the first index refers to the x-index in the grid, and
-   * the second index refers to the z-index in the grid.
-   * The problem at the outer boundaries will be set by
-   *
-   * A_{xend,j}x_{xend,j} + A_{xend+1,j}x_{xend+1,j} = b_{xend_1,j}
-   *
-   * Determining the boundary conditions:
-   * ====================================
-   * Using x_BC at the value at the boundary, and k as the x index
-   *
-   * 2nd order dirichlet:
-   * --------------------
-   * 0.5*x_{k,j} + 0.5*x_{k+1,j} = x_BC
-   * x_BC will be calculated from the grid points of the input "in" (given to
-   * LaplaceXZpetsc::solve) so
-   * 0.5*x_{k,j} + 0.5*x_{k+1,j} = 0.5*in_{k,j} + 0.5*in_{k+1,j}
-   * which we will write as
-   *
-   * x_{k,j} + x_{k+1,j} = in_{k,j} + in_{k+1,j}
-   *
-   * 2nd order neumann:
-   * --------------------
-   * -(1/dx)*(x_{k,j}) + (1/dx)*x_{k+1,j} = x_BC
-   * x_BC will be calculated from the grid points of the input "in" (given to
-   * LaplaceXZpetsc::solve) so
-   *   -(1/dx)*(x_{k,j}) + (1/dx)*x_{k+1,j}
-   * = -(1/dx)*(in_{k,j}) + (1/dx)*in_{k+1,j}
-   * which we will write as
-   *
-   * x_{0,j} - x_{1,j} = in_{0,j} - in_{1,j}
-   * - x_{end-1,j} + x_{end,j} = - in_{end-1,j} + in_{end,j}
-   *
-   * Notice the change of sign for the inner boundary, which ensures that the
-   * boundary part of main diagonal in the matrix A remains positive
-   *
-   * Specification through ghost point:
-   * ----------------------------------
-   * If options are set to use the ghost points of the input, we simply use
-   * x_{k,j} = in_{k,j}
-   *
-   * Defualt behaviour:
-   * =================-
-   * If the boundary flags are not:
-   * - xin & xout will be set to 2nd order dirichlet as described above
-   *
-   * Current implementations:
-   * ========================
-   * INVERT_AC_GRAD - As "2nd order neumann", but with 0 at the RHS
-   * INVERT_SET     - As "Specifiaction through ghost points", where "in" is
-   *                  given by x0
-   * INVERT_RHS     - As "Specifiaction through ghost points", where "in" is
-   *                  given by b
-   */
-
   if (opt == nullptr) {
     // If no options supplied, use default
     opt = &(Options::root())["laplacexz"];
   }
 
   // Getting the boundary flags
-  OPTION(opt, inner_boundary_flags, 0);
-  OPTION(opt, outer_boundary_flags, 0);
+  inner_boundary_flags = (*opt)["inner_boundary_flags"].withDefault(0);
+  outer_boundary_flags = (*opt)["outer_boundary_flags"].withDefault(0);
+
 #if CHECK > 0
   // Checking flags are set to something which is not implemented
   // This is done binary (which is possible as each flag is a power of 2)
-  if (inner_boundary_flags & ~implemented_boundary_flags) {
+  if (isInnerBoundaryFlagSet(~implemented_boundary_flags)) {
     throw BoutException("Attempted to set LaplaceXZ inversion boundary flag that is not "
                         "implemented in petsc_laplace.cxx");
   }
-  if (outer_boundary_flags & ~implemented_boundary_flags) {
+  if (isOuterBoundaryFlagSet(~implemented_boundary_flags)) {
     throw BoutException("Attempted to set LaplaceXZ inversion boundary flag that is not "
                         "implemented in petsc_laplace.cxx");
   }
@@ -277,16 +273,16 @@ void LaplaceXZpetsc::setCoefs(const Field3D& A, const Field3D& B) {
 #if CHECK > 0
   // Checking flags are set to something which is not implemented
   // This is done binary (which is possible as each flag is a power of 2)
-  if (inner_boundary_flags & ~implemented_boundary_flags) {
+  if (isInnerBoundaryFlagSet(~implemented_boundary_flags)) {
     throw BoutException("Attempted to set LaplaceXZ inversion boundary flag that is not "
                         "implemented in petsc_laplace.cxx");
   }
-  if (outer_boundary_flags & ~implemented_boundary_flags) {
+  if (isOuterBoundaryFlagSet(~implemented_boundary_flags)) {
     throw BoutException("Attempted to set LaplaceXZ inversion boundary flag that is not "
                         "implemented in petsc_laplace.cxx");
   }
 #endif
-  Timer timer("invert");
+  const Timer timer("invert");
   // Set coefficients
 
   // Each Y slice is handled as a separate set of matrices and KSP context
@@ -531,7 +527,7 @@ void LaplaceXZpetsc::setCoefs(const Field3D& A, const Field3D& B) {
     ////////////////////////////////////////////////
     // Inner X boundary (see note about BC in LaplaceXZ constructor)
     if (localmesh->firstX()) {
-      if (inner_boundary_flags & INVERT_AC_GRAD) {
+      if (isInnerBoundaryFlagSet(INVERT_AC_GRAD)) {
         // Neumann 0
         /* NOTE: Sign of the elements are opposite of what one might expect,
          *       see note about BC in LaplaceXZ constructor for more details
@@ -540,8 +536,8 @@ void LaplaceXZpetsc::setCoefs(const Field3D& A, const Field3D& B) {
           it.MatA(index, index) = 1.0;
           it.MatA(index, index.xp()) = -1.0;
         }
-      } else if ((inner_boundary_flags & INVERT_SET)
-                 || (inner_boundary_flags & INVERT_RHS)) {
+      } else if ((isInnerBoundaryFlagSet(INVERT_SET))
+                 || (isInnerBoundaryFlagSet(INVERT_RHS))) {
         // Setting BC from x0
         BOUT_FOR(index, indexConverter->getRegionInnerX()) {
           it.MatA(index, index) = 1.0;
@@ -562,14 +558,14 @@ void LaplaceXZpetsc::setCoefs(const Field3D& A, const Field3D& B) {
     ////////////////////////////////////////////////
     // Outer X boundary (see note about BC in LaplaceXZ constructor)
     if (localmesh->lastX()) {
-      if (outer_boundary_flags & INVERT_AC_GRAD) {
+      if (isOuterBoundaryFlagSet(INVERT_AC_GRAD)) {
         // Neumann 0
         BOUT_FOR(index, indexConverter->getRegionOuterX()) {
           it.MatA(index, index) = 1.0;
           it.MatA(index, index.xm()) = -1.0;
         }
-      } else if ((outer_boundary_flags & INVERT_SET)
-                 || (outer_boundary_flags & INVERT_RHS)) {
+      } else if ((isOuterBoundaryFlagSet(INVERT_SET))
+                 || (isOuterBoundaryFlagSet(INVERT_RHS))) {
         // Setting BC from x0
         BOUT_FOR(index, indexConverter->getRegionOuterX()) {
           it.MatA(index, index) = 1.0;
@@ -638,7 +634,7 @@ Field3D LaplaceXZpetsc::solve(const Field3D& b, const Field3D& x0) {
     throw BoutException("LaplaceXZpetsc: solve called before setCoefs");
   }
 
-  Timer timer("invert");
+  const Timer timer("invert");
 
   Field3D result{emptyFrom(b)};
 
@@ -657,21 +653,21 @@ Field3D LaplaceXZpetsc::solve(const Field3D& b, const Field3D& x0) {
 
     // Inner X boundary (see note about BC in LaplaceXZ constructor)
     if (localmesh->firstX()) {
-      if (inner_boundary_flags & INVERT_AC_GRAD) {
+      if (isInnerBoundaryFlagSet(INVERT_AC_GRAD)) {
         // Neumann 0
         BOUT_FOR(index, indexConverter->getRegionInnerX()) {
           const auto i = x0.indexAt(index.x(), y, index.z());
           xs(index) = x0[i];
           bs(index) = 0.0;
         }
-      } else if (inner_boundary_flags & INVERT_SET) {
+      } else if (isInnerBoundaryFlagSet(INVERT_SET)) {
         // Setting BC from x0
         BOUT_FOR(index, indexConverter->getRegionInnerX()) {
           const auto i = x0.indexAt(index.x(), y, index.z());
           xs(index) = x0[i];
           bs(index) = x0[i.xp()];
         }
-      } else if (inner_boundary_flags & INVERT_RHS) {
+      } else if (isInnerBoundaryFlagSet(INVERT_RHS)) {
         // Setting BC from b
         BOUT_FOR(index, indexConverter->getRegionInnerX()) {
           const auto i = x0.indexAt(index.x(), y, index.z());
@@ -690,21 +686,21 @@ Field3D LaplaceXZpetsc::solve(const Field3D& b, const Field3D& x0) {
 
     // Outer X boundary (see note about BC in LaplaceXZ constructor)
     if (localmesh->lastX()) {
-      if (outer_boundary_flags & INVERT_AC_GRAD) {
+      if (isOuterBoundaryFlagSet(INVERT_AC_GRAD)) {
         // Neumann 0
         BOUT_FOR(index, indexConverter->getRegionOuterX()) {
           const auto i = x0.indexAt(index.x(), y, index.z());
           xs(index) = x0[i];
           bs(index) = 0.0;
         }
-      } else if (outer_boundary_flags & INVERT_SET) {
+      } else if (isOuterBoundaryFlagSet(INVERT_SET)) {
         // Setting BC from x0
         BOUT_FOR(index, indexConverter->getRegionOuterX()) {
           const auto i = x0.indexAt(index.x(), y, index.z());
           xs(index) = x0[i];
           bs(index) = x0[i];
         }
-      } else if (outer_boundary_flags & INVERT_RHS) {
+      } else if (isOuterBoundaryFlagSet(INVERT_RHS)) {
         // Setting BC from b
         BOUT_FOR(index, indexConverter->getRegionOuterX()) {
           const auto i = x0.indexAt(index.x(), y, index.z());
