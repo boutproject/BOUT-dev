@@ -21,6 +21,11 @@ RegisterUnavailableLaplaceXZ
 
 #else
 
+#include <bout/bout_types.hxx>
+#include <bout/field3d.hxx>
+#include <bout/fieldperp.hxx>
+#include <bout/globalindexer.hxx>
+#include <bout/petsc_interface.hxx>
 #include <bout/petsclib.hxx>
 
 namespace {
@@ -44,19 +49,18 @@ public:
 
 private:
   PetscLib lib; ///< Requires PETSc library
+  IndexerPtr<FieldPerp> indexConverter;
 
   /*!
    * Data for a single Y slice
    */
   struct YSlice {
-    int yindex; /// Y index
-    Mat MatA;   ///< Matrix to be inverted
-    Mat MatP;   ///< Matrix for preconditioner
-    KSP ksp;    ///< Krylov Subspace solver context
+    int yindex;                  /// Y index
+    PetscMatrix<FieldPerp> MatA; ///< Matrix to be inverted
+    PetscMatrix<FieldPerp> MatP; ///< Matrix for preconditioner
+    KSP ksp;                     ///< Krylov Subspace solver context
   };
   std::vector<YSlice> slice;
-
-  Vec xs, bs; ///< Solution and RHS vectors
 
   int reuse_limit; ///< How many times can the preconditioner be reused?
   int reuse_count; ///< How many times has it been reused?
