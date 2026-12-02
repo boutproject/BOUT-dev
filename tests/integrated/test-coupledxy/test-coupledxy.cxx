@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <bout/bout.hxx>
+#include <bout/bout_types.hxx>
+#include <bout/boutexception.hxx>
+#include <bout/field.hxx>
+#include <bout/field2d.hxx>
 #include <bout/field_factory.hxx>
+#include <bout/globals.hxx>
 #include <bout/invert/coupledxy.hxx>
+#include <bout/options.hxx>
+#include <bout/region.hxx>
 
+#include <exception>
 #include <iostream>
+#include <vector>
 
 namespace {
 void check(CoupledXY& solver, int fields, BoutReal diagonal) {
@@ -12,30 +21,31 @@ void check(CoupledXY& solver, int fields, BoutReal diagonal) {
   solver.setCoefs(fields, [&](CoupledXY::Matrix& matrix) {
     BOUT_FOR_SERIAL(i, interior) {
       for (int f = 0; f < fields; ++f) {
-        matrix.add(i, f, f, {diagonal});
-        matrix.add(i, f, f, {1.0}); // Contributions to the same entry accumulate
+        matrix.add(i, f, f, diagonal);
+        matrix.add(i, f, f, 1.0); // Contributions to the same entry accumulate
         matrix.add(i, f, (f + 1) % fields,
                    {0.5, solver.isUnknown(i.xm()) ? -0.2 : 0.0, 0.0, 0.0,
                     solver.isUnknown(i.yp()) ? 0.3 : 0.0});
       }
     }
   });
-  for (BoutReal amplitude : {0.0, 1.5, -0.7}) {
-    std::vector<Field2D> exact, rhs;
+  for (const BoutReal amplitude : {0.0, 1.5, -0.7}) {
+    std::vector<Field2D> exact;
+    std::vector<Field2D> rhs;
     for (int f = 0; f < fields; ++f) {
       exact.emplace_back(0.0);
       rhs.emplace_back(0.0);
       BOUT_FOR_SERIAL(i, interior) {
         exact[f][i] = amplitude
                       * (1 + f + mesh.getGlobalXIndex(i.x())
-                         - (f + 1) * mesh.getGlobalYIndex(i.y()));
+                         - ((f + 1) * mesh.getGlobalYIndex(i.y())));
       }
       mesh.communicate(exact[f]);
     }
     for (int f = 0; f < fields; ++f) {
       const auto& other = exact[(f + 1) % fields];
       BOUT_FOR_SERIAL(i, interior) {
-        rhs[f][i] = (diagonal + 1.0) * exact[f][i] + 0.5 * other[i];
+        rhs[f][i] = ((diagonal + 1.0) * exact[f][i]) + (0.5 * other[i]);
         if (solver.isUnknown(i.xm())) {
           rhs[f][i] -= 0.2 * other[i.xm()];
         }
@@ -70,8 +80,9 @@ void checkZeroDiagonal(CoupledXY& solver) {
   });
   // u = 2, v = -3 gives r_u = 1, r_v = 2
   const auto solution = solver.solve({Field2D{1.0}, Field2D{2.0}});
-  if (!(max(abs(solution[0] - 2.0), true, "RGN_NOBNDRY") < 1e-10
-        && max(abs(solution[1] + 3.0), true, "RGN_NOBNDRY") < 1e-10)) {
+  const bool u_correct = max(abs(solution[0] - 2.0), true, "RGN_NOBNDRY") < 1e-10;
+  const bool v_correct = max(abs(solution[1] + 3.0), true, "RGN_NOBNDRY") < 1e-10;
+  if (!u_correct || !v_correct) {
     throw BoutException("Incorrect CoupledXY solution with a zero diagonal block");
   }
 }
@@ -84,14 +95,17 @@ void checkIterationLimit() {
     solver.setCoefs(1, [&](CoupledXY::Matrix& matrix) {
       BOUT_FOR_SERIAL(i, mesh.getRegion2D("RGN_NOBNDRY")) {
         CoupledXY::Stencil w{4.0};
-        for (int side : {CoupledXY::xm, CoupledXY::xp, CoupledXY::ym, CoupledXY::yp}) {
-          w[side] = solver.isUnknown(CoupledXY::points(i)[side]) ? -1.0 : 0.0;
+        const auto neighbours = CoupledXY::points(i);
+        for (const auto side :
+             {CoupledXY::xm, CoupledXY::xp, CoupledXY::ym, CoupledXY::yp}) {
+          w.at(side) = solver.isUnknown(neighbours.at(side)) ? -1.0 : 0.0;
         }
         matrix.add(i, 0, 0, w);
       }
     });
   };
-  Field2D rhs = FieldFactory::get()->create2D("1 + x*sin(y)", Options::getRoot(), &mesh);
+  const Field2D rhs =
+      FieldFactory::get()->create2D("1 + x*sin(y)", Options::getRoot(), &mesh);
 
   auto accepting = CoupledXY::create(nullptr, &Options::root()["coupledxy_limit"]);
   assemble(*accepting);

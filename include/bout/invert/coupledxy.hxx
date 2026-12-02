@@ -35,20 +35,28 @@
  **************************************************************************/
 #pragma once
 
+#include <bout/bout_types.hxx>
 #include <bout/field2d.hxx>
 #include <bout/generic_factory.hxx>
+#include <bout/options.hxx>
+#include <bout/region.hxx>
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
+class Mesh;
+
 /// A linear system of cell-centred Field2Ds. Each equation can couple to each
 /// field at the same cell and its four X-Y neighbours. All MPI ranks participate.
 class CoupledXY {
 public:
-  enum Direction { centre, xm, xp, ym, yp };
+  /// Directions double as indices into Stencil and points().
+  // NOLINTNEXTLINE(cppcoreguidelines-use-enum-class)
+  enum Direction : std::uint8_t { centre, xm, xp, ym, yp };
   using Stencil = std::array<BoutReal, 5>;
   static std::array<Ind2D, 5> points(Ind2D i) {
     return {i, i.xm(), i.xp(), i.ym(), i.yp()};
@@ -66,6 +74,13 @@ public:
                      BoutReal scale = 1.0) = 0;
     /// Accumulate a point coupling A[equation, variable] at cell i (centre only).
     virtual void add(Ind2D i, int equation, int variable, BoutReal value) = 0;
+
+  protected:
+    Matrix() = default;
+    Matrix(const Matrix&) = default;
+    Matrix& operator=(const Matrix&) = default;
+    Matrix(Matrix&&) = default;
+    Matrix& operator=(Matrix&&) = default;
   };
 
   /// Select the implementation with options["type"] (default section [coupledxy]).
@@ -76,6 +91,10 @@ public:
                                            Options* options = nullptr,
                                            const std::string& prefix = {});
   virtual ~CoupledXY() = default;
+  CoupledXY(const CoupledXY&) = delete;
+  CoupledXY& operator=(const CoupledXY&) = delete;
+  CoupledXY(CoupledXY&&) = delete;
+  CoupledXY& operator=(CoupledXY&&) = delete;
 
   /// True for an interior cell or a halo that maps to another interior cell.
   virtual bool isUnknown(Ind2D i) const = 0;
@@ -84,6 +103,9 @@ public:
   /// Solve with the last coefficients
   virtual std::vector<Field2D> solve(const std::vector<Field2D>& rhs) = 0;
   virtual BoutReal relativeResidual() const = 0;
+
+protected:
+  CoupledXY() = default;
 };
 
 class CoupledXYFactory
