@@ -64,11 +64,11 @@ struct PetscSystem : CoupledXY::Matrix {
     BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
       // A neighbour may repeat, e.g. both Y neighbours with two periodic Y cells
       std::array<int, 5> columns{};
-      auto end = columns.begin();
+      auto* end = columns.data();
       const int row = index.getGlobal(i) - first;
       for (const auto& j : CoupledXY::points(i)) {
         const int global = index.getGlobal(j);
-        if (global >= 0 && std::find(columns.begin(), end, global) == end) {
+        if (global >= 0 && std::find(columns.data(), end, global) == end) {
           *end++ = global;
           auto& counts = (global >= first && global < first + cells) ? local : remote;
           ++counts[row];

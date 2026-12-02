@@ -15,6 +15,10 @@
 #include <vector>
 
 namespace {
+bool solutionMatches(const Field2D& solution, const auto& expected) {
+  return max(abs(solution - expected), true, "RGN_NOBNDRY") < 1e-10;
+}
+
 void check(CoupledXY& solver, int fields, BoutReal diagonal) {
   auto& mesh = *bout::globals::mesh;
   const auto& interior = mesh.getRegion2D("RGN_NOBNDRY");
@@ -56,7 +60,7 @@ void check(CoupledXY& solver, int fields, BoutReal diagonal) {
     }
     const auto solution = solver.solve(rhs);
     for (int f = 0; f < fields; ++f) {
-      if (!(max(abs(exact[f] - solution[f]), true, "RGN_NOBNDRY") < 1e-10)) {
+      if (!solutionMatches(solution[f], exact[f])) {
         throw BoutException("Incorrect CoupledXY solution for field {}", f);
       }
     }
@@ -80,8 +84,8 @@ void checkZeroDiagonal(CoupledXY& solver) {
   });
   // u = 2, v = -3 gives r_u = 1, r_v = 2
   const auto solution = solver.solve({Field2D{1.0}, Field2D{2.0}});
-  const bool u_correct = max(abs(solution[0] - 2.0), true, "RGN_NOBNDRY") < 1e-10;
-  const bool v_correct = max(abs(solution[1] + 3.0), true, "RGN_NOBNDRY") < 1e-10;
+  const bool u_correct = solutionMatches(solution[0], 2.0);
+  const bool v_correct = solutionMatches(solution[1], -3.0);
   if (!u_correct || !v_correct) {
     throw BoutException("Incorrect CoupledXY solution with a zero diagonal block");
   }
