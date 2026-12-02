@@ -89,7 +89,8 @@ TYPED_TEST(PerpDiffusionTest, ZFourierMode) {
   BOUT_FOR_SERIAL(i, result.getRegion("RGN_NOBNDRY")) {
     // The centered periodic Z Laplacian has this exact discrete eigenvalue.
     const BoutReal eigenvalue = -4.0 * diffusivity * coord->g33()[i]
-                                * SQ(sin(PI / mesh->LocalNz)) / SQ(coord->dz()[i]);
+                                * SQ(sin(PI / mesh->GlobalNzNoBoundaries))
+                                / SQ(coord->dz()[i]);
     EXPECT_NEAR(result[i], eigenvalue * f[i], 1e-13);
   }
 }
@@ -146,7 +147,7 @@ TEST_F(PerpResolvedYTest, MixedYZFourierMode) {
   // Reversing kz reverses the mixed contribution, leaving the pure terms unchanged.
   for (const BoutReal sign : {1.0, -1.0}) {
     SCOPED_TRACE(::testing::Message() << "Z mode sign=" << sign);
-    const BoutReal kz = sign * TWOPI / mesh->LocalNz;
+    const BoutReal kz = sign * TWOPI / mesh->GlobalNzNoBoundaries;
     Field3D f{0.0};
     BOUT_FOR_SERIAL(i, f.getRegion("RGN_ALL")) {
       // Include periodic Y guards as well as the physical cells.
