@@ -29,6 +29,14 @@
 
 class Options;
 
+namespace bout::testing {
+struct Guards {
+  int mxg = 1;
+  int myg = 1;
+  int mzg = 1;
+};
+} // namespace bout::testing
+
 /// FakeMesh has just enough information to create fields
 ///
 /// Notes:
@@ -42,15 +50,16 @@ class Options;
 ///   else will likely **not** work!
 class FakeMesh : public Mesh {
 public:
-  FakeMesh(int nx, int ny, int nz, MpiWrapper& mpi_in, int nguards = 1) {
+  FakeMesh(int nx, int ny, int nz, MpiWrapper& mpi_in,
+           bout::testing::Guards nguards = {}) {
     // Mesh only on one process, so global and local indices are the
     // same
     GlobalNx = nx;
     GlobalNy = ny;
     GlobalNz = nz;
-    GlobalNxNoBoundaries = nx - (2 * nguards);
-    GlobalNyNoBoundaries = ny - (2 * nguards);
-    GlobalNzNoBoundaries = nz - (2 * nguards);
+    GlobalNxNoBoundaries = nx - (2 * nguards.mxg);
+    GlobalNyNoBoundaries = ny - (2 * nguards.myg);
+    GlobalNzNoBoundaries = nz - (2 * nguards.mzg);
     LocalNx = nx;
     LocalNy = ny;
     LocalNz = nz;
@@ -59,23 +68,23 @@ public:
     OffsetZ = 0;
 
     // These bits only for ADIOS2, also boring due to single process
-    MapCountX = nx - (2 * nguards);
-    MapCountY = ny - (2 * nguards);
-    MapCountZ = nz - (2 * nguards);
+    MapCountX = nx - (2 * nguards.mxg);
+    MapCountY = ny - (2 * nguards.myg);
+    MapCountZ = nz - (2 * nguards.mzg);
     MapGlobalX = nx;
     MapGlobalY = ny;
     MapGlobalZ = nz;
-    MapLocalX = nx - (2 * nguards);
-    MapLocalY = ny - (2 * nguards);
-    MapLocalZ = nz - (2 * nguards);
+    MapLocalX = nx - (2 * nguards.mxg);
+    MapLocalY = ny - (2 * nguards.myg);
+    MapLocalZ = nz - (2 * nguards.mzg);
 
     // Small "inner" region
-    xstart = nguards;
-    xend = nx - nguards - 1;
-    ystart = nguards;
-    yend = ny - nguards - 1;
-    zstart = nguards;
-    zend = nz - nguards - 1;
+    xstart = nguards.mxg;
+    xend = nx - nguards.mxg - 1;
+    ystart = nguards.myg;
+    yend = ny - nguards.myg - 1;
+    zstart = nguards.mzg;
+    zend = nz - nguards.mzg - 1;
 
     StaggerGrids = false;
 
@@ -90,7 +99,7 @@ public:
   }
   FakeMesh(int nx, int ny, int nz) : FakeMesh(nx, ny, nz, *bout::globals::mpi) {}
   FakeMesh(int nx, int ny, int nz, int nguards)
-      : FakeMesh(nx, ny, nz, *bout::globals::mpi, nguards) {}
+      : FakeMesh(nx, ny, nz, *bout::globals::mpi, {nguards, nguards, nguards}) {}
 
   void setCoordinates(std::shared_ptr<Coordinates> coords,
                       CELL_LOC location = CELL_CENTRE) {

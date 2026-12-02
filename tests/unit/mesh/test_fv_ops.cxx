@@ -20,6 +20,7 @@
 #include "test_extras.hxx"
 
 using bout::globals::mesh;
+using bout::testing::Guards;
 
 using FVOpsTest = FakeMeshFixture;
 
@@ -51,7 +52,8 @@ struct PerpGrid {
 
 // Exercise a singleton Y with and without guards, and a resolved Y mesh.
 template <typename Grid>
-class PerpDiffusionTest : public FakeMeshFixture_tmpl<5, Grid::ny, 16, false, Grid::myg> {
+class PerpDiffusionTest
+    : public FakeMeshFixture_tmpl<5, Grid::ny, 18, false, Guards{.myg = Grid::myg}> {
 public:
   void SetUp() override {
     auto* coord = mesh->getCoordinates();
@@ -72,7 +74,7 @@ public:
     BOUT_FOR_SERIAL(i, f.getRegion("RGN_ALL")) {
       const BoutReal amplitude =
           vary_y_guards ? 1.0 + (0.25 * SQ(i.y() - mesh->ystart)) : 1.0;
-      f[i] = amplitude * cos(TWOPI * i.z() / mesh->LocalNz);
+      f[i] = amplitude * cos(TWOPI * mesh->GlobalZ(i.z()));
     }
     return f;
   }
@@ -100,7 +102,7 @@ TYPED_TEST(PerpDiffusionTest, VariableCoefficientConservesAndDissipates) {
   Field3D a{0.0};
   Coordinates::FieldMetric jacobian{1.0};
   BOUT_FOR_SERIAL(i, a.getRegion("RGN_ALL")) {
-    a[i] = 2.0 + (0.2 * i.x()) + (0.4 * cos(TWOPI * i.z() / mesh->LocalNz));
+    a[i] = 2.0 + (0.2 * i.x()) + (0.4 * cos(TWOPI * mesh->GlobalZ(i.z())));
     jacobian(i.x(), i.y(), i.z()) = 1.0 + (0.1 * i.x());
   }
   auto* coord = mesh->getCoordinates();
@@ -175,7 +177,7 @@ TEST_F(PerpResolvedYTest, MixedYZFourierMode) {
 // Two Y guards let the parallel fluxes reconstruct their neighboring guard cell.
 // Keep the existing one-guard fixture as the default for other unit tests.
 template <typename Limiter>
-class FVVHeatingTest : public FakeMeshFixture_tmpl<5, 20, 3, false, 2> {
+class FVVHeatingTest : public FakeMeshFixture_tmpl<5, 20, 3, false, Guards{.myg = 2}> {
 public:
   struct Fields {
     Field3D density{1.0}, velocity{0.0}, wave{1.0};
