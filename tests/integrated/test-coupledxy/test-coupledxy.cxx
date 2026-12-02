@@ -26,8 +26,9 @@ void check(CoupledXY& solver, int fields, BoutReal diagonal) {
       exact.emplace_back(0.0);
       rhs.emplace_back(0.0);
       BOUT_FOR_SERIAL(i, interior) {
-        exact[f][i] = amplitude * (1 + f + mesh.getGlobalXIndex(i.x())
-                                   - (f + 1) * mesh.getGlobalYIndex(i.y()));
+        exact[f][i] = amplitude
+                      * (1 + f + mesh.getGlobalXIndex(i.x())
+                         - (f + 1) * mesh.getGlobalYIndex(i.y()));
       }
       mesh.communicate(exact[f]);
     }

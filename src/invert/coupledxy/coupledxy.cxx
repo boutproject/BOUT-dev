@@ -3,10 +3,10 @@
 #include <bout/invert/coupledxy.hxx>
 
 #if BOUT_HAS_PETSC
-#include <bout/petsclib.hxx>
 #include <bout/boutcomm.hxx>
 #include <bout/globalindexer.hxx>
 #include <bout/petsc_interface.hxx>
+#include <bout/petsclib.hxx>
 #include <bout/sys/uncopyable.hxx>
 
 #include <algorithm>
@@ -96,8 +96,8 @@ struct PetscSystem : CoupledXY::Matrix, private Uncopyable {
       columns[count] = PetscInt{global} * fields + variable;
       values[count++] = scale * weights[side];
     }
-    BOUT_DO_PETSC(MatSetValues(matrix, 1, &row, count, columns.data(), values.data(),
-                               ADD_VALUES));
+    BOUT_DO_PETSC(
+        MatSetValues(matrix, 1, &row, count, columns.data(), values.data(), ADD_VALUES));
   }
 
   void add(Ind2D i, int equation, int variable, BoutReal value) override {
@@ -267,8 +267,8 @@ CoupledXYFactory::RegisterInFactory<PetscCoupledXY> register_petsc("petsc");
 } // namespace
 #else
 namespace {
-CoupledXYFactory::RegisterUnavailableInFactory register_petsc(
-    "petsc", "BOUT++ was not configured with PETSc");
+CoupledXYFactory::RegisterUnavailableInFactory
+    register_petsc("petsc", "BOUT++ was not configured with PETSc");
 }
 #endif
 
@@ -278,5 +278,5 @@ void CoupledXYFactory::ensureRegistered() {}
 std::unique_ptr<CoupledXY> CoupledXY::create(Mesh* mesh, Options* options,
                                              const std::string& prefix) {
   return CoupledXYFactory::getInstance().create(mesh ? mesh : bout::globals::mesh,
-                                               options, prefix);
+                                                options, prefix);
 }

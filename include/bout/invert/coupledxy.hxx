@@ -5,31 +5,31 @@
  *
  * a u + b v = r_u
  * c u + d v = r_v
- * 
- * Each equation can contain a five-point stencil for each unknown, with 
+ *
+ * Each equation can contain a five-point stencil for each unknown, with
  * spatially varying coefficients a, b, c and d.
  *
  * Intended for use in physics-based preconditioners. For example, a preconditioner
  * for the vorticity equation in 3D drift-reduced Braginskii equations can be constructed
  * by solving a simplified, toroidally-averaged system for the vorticity, parallel electron
- * momentum and potential. 
+ * momentum and potential.
  *
  **************************************************************************
  * Copyright 2010-2026 BOUT++ contributors
 
- * BOUT++ is free software: you can redistribute it and/or modify it under the terms of the 
- * GNU Lesser General Public License as published by the Free Software Foundation, either version 
+ * BOUT++ is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU Lesser General Public License as published by the Free Software Foundation, either version
  * 3 of the License, or (at your option) any later version.
- * 
+ *
  * BOUT++ is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
- * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU 
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
  * Lesser General Public License for more details.
- * 
- * A copy of the LGPL license is in LICENSE. Since this is based on (and refers to) the GPL, this 
+ *
+ * A copy of the LGPL license is in LICENSE. Since this is based on (and refers to) the GPL, this
  * is included in LICENSE.GPL.
- * 
- * BOUT++ links by default with some GPL licensed libraries. Thus if you compile BOUT++ with any 
- * of them, BOUT++ will automatically be licensed as GPL. Thus if you want to use BOUT++ with GPL 
+ *
+ * BOUT++ links by default with some GPL licensed libraries. Thus if you compile BOUT++ with any
+ * of them, BOUT++ will automatically be licensed as GPL. Thus if you want to use BOUT++ with GPL
  * non-compatible code, make sure to compile without GPLed code.
  *
  **************************************************************************/
@@ -72,7 +72,8 @@ public:
   /// PETSc settings go in the [petsc] subsection, e.g. [coupledxy:petsc], and
   /// apply to the KSP, PC and matrix (e.g. mat_type = baij). A model may also
   /// supply a stable prefix for native options, e.g. [petsc] wave_ksp_type.
-  static std::unique_ptr<CoupledXY> create(Mesh* mesh = nullptr, Options* options = nullptr,
+  static std::unique_ptr<CoupledXY> create(Mesh* mesh = nullptr,
+                                           Options* options = nullptr,
                                            const std::string& prefix = {});
   virtual ~CoupledXY() = default;
 
