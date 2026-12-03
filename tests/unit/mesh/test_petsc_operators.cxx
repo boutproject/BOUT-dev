@@ -54,7 +54,6 @@ TEST_F(PetscMappingTest, create_region_xin) {
   ASSERT_EQ(1, rgn.size());
 
   const Ind3D expected_ind = cell_number.indexAt(0, 1, 1);
-  output.write("Expecting {} == {}\n", expected_ind, *rgn.begin());
   ASSERT_TRUE(expected_ind == *rgn.begin());
 }
 
