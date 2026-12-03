@@ -231,9 +231,10 @@ void XZHermiteSplineBase<monotonic, imp_type>::calcWeights(
 
   // Global grid size including the boundary guard cells (which are actually
   // periodic, but we still need to count them), because we need to enforce the
-  // interpolating indices to be in [0, zend]. This means that delta_x/z need to
+  // interpolating indices to be in [zstart, zend]. This means that delta_x/z need to
   // *include* the boundary guard cells in their numbering!
-  const int global_nz = localmesh->GlobalNz;
+  const int global_nz = localmesh->GlobalNzNoBoundaries;
+  const int mzg = localmesh->zstart;
   // The last *interior* X index on the *global* grid, including boundary cells
   const int global_xend = localmesh->GlobalNx - localmesh->xstart - 1;
 
@@ -279,7 +280,7 @@ void XZHermiteSplineBase<monotonic, imp_type>::calcWeights(
       t_x = 0.0;
     }
 
-    k_corner[i] = mod(k_corner[i], global_nz);
+    k_corner[i] = mod(k_corner[i] - mzg, global_nz) + mzg;
 
     // Check that t_x and t_z are in range
     if ((t_x < 0.0) || (t_x > 1.0)) {

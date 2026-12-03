@@ -136,6 +136,9 @@ FCIMap::FCIMap(Mesh& mesh, [[maybe_unused]] const Coordinates::FieldMetric& dy,
     zt_prime += map_mesh->zstart;
   }
 
+  // Make sure we fill in guard cells
+  map_mesh->communicateZ(xt_prime, zt_prime, R_prime, Z_prime);
+
   // Cell corners
   Field3D xt_prime_corner{emptyFrom(xt_prime)};
   Field3D zt_prime_corner{emptyFrom(zt_prime)};

@@ -536,7 +536,9 @@ int BoutMesh::load() {
   }
   ASSERT0(MYG >= 0);
 
-  if (Mesh::get(MZG, "MZG") != 0) {
+  if (Mesh::sourceHasVar("MZG")) {
+    Mesh::get(MZG, "MZG");
+  } else {
     MZG = options["MZG"].doc("Number of guard cells on each side in Z").withDefault(2);
   }
   ASSERT0(MZG >= 0);
