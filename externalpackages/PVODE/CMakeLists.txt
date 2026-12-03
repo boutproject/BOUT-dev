@@ -45,6 +45,22 @@ target_include_directories(
          $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(pvode PUBLIC MPI::MPI_CXX)
+if(TARGET bout++ AND (USE_NVTX OR USE_ROCTX))
+  target_include_directories(
+    pvode PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../include"
+  )
+  target_compile_features(pvode PRIVATE cxx_std_17)
+
+  if(USE_NVTX)
+    target_compile_definitions(pvode PRIVATE USE_NVTX=1)
+    target_link_libraries(pvode PRIVATE NVTX3::NVTX3)
+  elseif(USE_ROCTX)
+    target_compile_definitions(pvode PRIVATE USE_ROCTX=1)
+    target_link_libraries(
+      pvode PRIVATE rocprofiler-sdk-roctx::rocprofiler-sdk-roctx
+    )
+  endif()
+endif()
 
 add_library(
   pvpre include/pvode/pvbbdpre.h precon/pvbbdpre.cpp precon/band.cpp

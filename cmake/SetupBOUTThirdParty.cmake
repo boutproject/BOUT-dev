@@ -191,6 +191,8 @@ else()
 endif()
 target_link_libraries(bout++ PUBLIC fmt::fmt)
 
+include(cmake/SetupProfiling.cmake)
+
 option(BOUT_USE_PVODE "Enable support for bundled PVODE" ON)
 if(BOUT_USE_PVODE)
   add_subdirectory(externalpackages/PVODE)
