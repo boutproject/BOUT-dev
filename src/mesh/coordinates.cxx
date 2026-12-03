@@ -273,8 +273,8 @@ Coordinates::Coordinates(Mesh* mesh, FieldMetric dx, FieldMetric dy, FieldMetric
                          FieldMetric g_33, FieldMetric g_12, FieldMetric g_13,
                          FieldMetric g_23, FieldMetric ShiftTorsion,
                          FieldMetric IntShiftTorsion)
-    : localmesh(mesh), location(CELL_CENTRE), dx_(std::move(dx)),
-      dy_(std::move(dy)), dz_(std::move(dz)), ShiftTorsion_(std::move(ShiftTorsion)),
+    : localmesh(mesh), location(CELL_CENTRE), dx_(std::move(dx)), dy_(std::move(dy)),
+      dz_(std::move(dz)), ShiftTorsion_(std::move(ShiftTorsion)),
       IntShiftTorsion_(std::move(IntShiftTorsion)),
       transform(bout::utils::make_unique<ParallelTransformIdentity>(*localmesh)),
       contravariantMetricTensor(std::move(g11), std::move(g22), std::move(g33),
@@ -284,9 +284,9 @@ Coordinates::Coordinates(Mesh* mesh, FieldMetric dx, FieldMetric dy, FieldMetric
       jacobian_cache(std::make_unique<FieldMetric>(std::move(J))), Bxy_(std::move(Bxy)) {}
 
 Coordinates::Coordinates(Mesh* mesh, Options* options)
-    : localmesh(mesh), localoptions(options), location(CELL_CENTRE),
-      dx_(1., mesh), dy_(1., mesh), dz_(1., mesh), d1_dx_(mesh), d1_dy_(mesh),
-      d1_dz_(mesh), ShiftTorsion_(0.0, mesh), IntShiftTorsion_(0.0, mesh),
+    : localmesh(mesh), localoptions(options), location(CELL_CENTRE), dx_(1., mesh),
+      dy_(1., mesh), dz_(1., mesh), d1_dx_(mesh), d1_dy_(mesh), d1_dz_(mesh),
+      ShiftTorsion_(0.0, mesh), IntShiftTorsion_(0.0, mesh),
       contravariantMetricTensor(1., 1., 1., 0, 0, 0, mesh),
       covariantMetricTensor(1., 1., 1., 0, 0, 0, mesh), Bxy_(1., mesh) {
 
@@ -300,10 +300,9 @@ Coordinates::Coordinates(Mesh* mesh, Options* options)
 
 Coordinates::Coordinates(Mesh* mesh, Options* options, const CELL_LOC loc,
                          const Coordinates* coords_in, bool force_interpolate_from_centre)
-    : localmesh(mesh), localoptions(options), location(loc),
-      dx_(1., mesh), dy_(1., mesh), dz_(1., mesh), d1_dx_(mesh), d1_dy_(mesh),
-      d1_dz_(mesh), ShiftTorsion_(0.0, mesh), IntShiftTorsion_(0.0, mesh),
-      contravariantMetricTensor(1., 1., 1., 0, 0, 0, mesh),
+    : localmesh(mesh), localoptions(options), location(loc), dx_(1., mesh), dy_(1., mesh),
+      dz_(1., mesh), d1_dx_(mesh), d1_dy_(mesh), d1_dz_(mesh), ShiftTorsion_(0.0, mesh),
+      IntShiftTorsion_(0.0, mesh), contravariantMetricTensor(1., 1., 1., 0, 0, 0, mesh),
       covariantMetricTensor(1., 1., 1., 0, 0, 0, mesh), Bxy_(1., mesh) {
 
   const std::string suffix = getLocationSuffix(location);

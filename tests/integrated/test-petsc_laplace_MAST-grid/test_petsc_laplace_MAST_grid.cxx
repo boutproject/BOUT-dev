@@ -25,8 +25,8 @@
 
 #include "bout/petsclib.hxx"
 #include <bout/bout.hxx>
-#include <bout/constants.hxx>
 #include <bout/boutexception.hxx>
+#include <bout/constants.hxx>
 #include <bout/invert_laplace.hxx>
 #include <bout/options.hxx>
 

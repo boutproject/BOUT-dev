@@ -27,6 +27,5 @@
 
 ZInterpolation::ZInterpolation(int y_offset, Mesh* mesh, const Region<Ind3D>& region_in)
     : localmesh(mesh == nullptr ? bout::globals::mesh : mesh),
-      region(region_in.size() == 0 ? localmesh->getRegion3D("RGN_NOYZ")
-                                   : region_in),
+      region(region_in.size() == 0 ? localmesh->getRegion3D("RGN_NOYZ") : region_in),
       y_offset(y_offset) {}

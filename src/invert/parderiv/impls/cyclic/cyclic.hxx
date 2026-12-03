@@ -58,8 +58,8 @@ RegisterUnavailableInvertPar registerinvertparcyclic{
 #include <bout/bout_types.hxx>
 #include <bout/field2d.hxx>
 #include <bout/field3d.hxx>
-#include <bout/utils.hxx>
 #include <bout/globals.hxx>
+#include <bout/utils.hxx>
 
 class Mesh;
 class Options;

@@ -437,7 +437,8 @@ public:
     const int ncz = theMesh->getNpoints(direction) - (2 * guards);
 
     // truncates, rounding down
-    const int kfilter = std::clamp(static_cast<int>(theMesh->fft_derivs_filter * ncz / 2), 0, ncz / 2);
+    const int kfilter =
+        std::clamp(static_cast<int>(theMesh->fft_derivs_filter * ncz / 2), 0, ncz / 2);
     const int kmax = (ncz / 2) - kfilter; // Up to and including this wavenumber index
 
     BOUT_OMP_PERF(parallel)

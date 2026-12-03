@@ -202,7 +202,7 @@ bool GridFile::getField(Mesh* m, T& var, const std::string& name, BoutReal def,
   // Check grid has cells
   ASSERT1(m->LocalNx > 0);
   ASSERT1(m->LocalNy > 0);
-  ASSERT1(m->LocalNz > 0);  
+  ASSERT1(m->LocalNz > 0);
 
   // Index offsets into source array
   const int xs = m->OffsetX;

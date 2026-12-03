@@ -93,7 +93,7 @@ private:
 };
 
 // Read variables from the grid file and make them available in expressions
-template<IsField T>
+template <IsField T>
 auto add_grid_variable(FieldFactory& factory, Mesh& mesh, const std::string& name) {
   factory.addGenerator(fmt::format("gridvar:{}", name),
                        std::make_shared<GridVariable<T>>(&mesh, name));
