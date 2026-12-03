@@ -589,13 +589,11 @@ const double* field2DDeviceData(DeviceBuffer<double>& destination, const Field2D
 
 void solveWithGpuSparseDevice(int nsys, int nx, bool periodic,
                               LaplaceCyclicGpuScratch& scratch) {
-  const bout::profiling::ProfileRange solve_range("LaplaceCyclic::gpu_sparse");
   const int solve_batches = periodic ? 2 * nsys : nsys;
   const std::size_t matrix_values = static_cast<std::size_t>(nsys) * nx;
   const std::size_t solve_values = static_cast<std::size_t>(solve_batches) * nx;
 
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_buffers");
     scratch.a.ensure(matrix_values);
     scratch.b.ensure(matrix_values);
     scratch.c.ensure(matrix_values);
@@ -606,7 +604,6 @@ void solveWithGpuSparseDevice(int nsys, int nx, bool periodic,
   }
 
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_prepare");
     const int block_size = 256;
     const int prepare_blocks =
         (static_cast<int>(solve_values) + block_size - 1) / block_size;
@@ -624,7 +621,6 @@ void solveWithGpuSparseDevice(int nsys, int nx, bool periodic,
 
   size_t buffer_size = 0;
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_workspace");
     checkSparse(gpu::sparseZgtsv2StridedBatch_bufferSizeExt(
                     scratch.handle, nx, scratch.dl.get(), scratch.d.get(),
                     scratch.du.get(), scratch.x.get(), solve_batches, nx, &buffer_size),
@@ -636,7 +632,6 @@ void solveWithGpuSparseDevice(int nsys, int nx, bool periodic,
     }
   }
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_execute");
     checkSparse(gpu::sparseZgtsv2StridedBatch(scratch.handle, nx, scratch.dl.get(),
                                               scratch.d.get(), scratch.du.get(),
                                               scratch.x.get(), solve_batches, nx,
@@ -645,7 +640,6 @@ void solveWithGpuSparseDevice(int nsys, int nx, bool periodic,
   }
 
   if (periodic) {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_finish_cyclic");
     const int block_size = 256;
     const int finish_blocks =
         (static_cast<int>(matrix_values) + block_size - 1) / block_size;
@@ -659,7 +653,6 @@ void solveWithGpuSparse(const Matrix<dcomplex>& a, const Matrix<dcomplex>& b,
                         const Matrix<dcomplex>& c, const Matrix<dcomplex>& rhs,
                         Matrix<dcomplex>& x, bool periodic,
                         LaplaceCyclicGpuScratch& scratch) {
-  const bout::profiling::ProfileRange solve_range("LaplaceCyclic::gpu_sparse");
   const int nsys = std::get<0>(a.shape());
   const int nx = std::get<1>(a.shape());
   ASSERT2(std::get<0>(b.shape()) == nsys);
@@ -676,7 +669,6 @@ void solveWithGpuSparse(const Matrix<dcomplex>& a, const Matrix<dcomplex>& b,
   const std::size_t solve_values = static_cast<std::size_t>(solve_batches) * nx;
 
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_buffers");
     scratch.a.ensure(matrix_values);
     scratch.b.ensure(matrix_values);
     scratch.c.ensure(matrix_values);
@@ -688,7 +680,6 @@ void solveWithGpuSparse(const Matrix<dcomplex>& a, const Matrix<dcomplex>& b,
   }
 
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_upload");
     checkGpu(gpu::runtimeMemcpy(
                  scratch.a.get(), reinterpret_cast<const gpu::Complex*>(a.begin()),
                  matrix_values * sizeof(gpu::Complex), gpu::runtimeMemcpyHostToDevice),
@@ -708,7 +699,6 @@ void solveWithGpuSparse(const Matrix<dcomplex>& a, const Matrix<dcomplex>& b,
   }
 
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_prepare");
     const int block_size = 256;
     const int prepare_blocks =
         (static_cast<int>(solve_values) + block_size - 1) / block_size;
@@ -726,7 +716,6 @@ void solveWithGpuSparse(const Matrix<dcomplex>& a, const Matrix<dcomplex>& b,
 
   size_t buffer_size = 0;
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_workspace");
     checkSparse(gpu::sparseZgtsv2StridedBatch_bufferSizeExt(
                     scratch.handle, nx, scratch.dl.get(), scratch.d.get(),
                     scratch.du.get(), scratch.x.get(), solve_batches, nx, &buffer_size),
@@ -738,7 +727,6 @@ void solveWithGpuSparse(const Matrix<dcomplex>& a, const Matrix<dcomplex>& b,
     }
   }
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_execute");
     checkSparse(gpu::sparseZgtsv2StridedBatch(scratch.handle, nx, scratch.dl.get(),
                                               scratch.d.get(), scratch.du.get(),
                                               scratch.x.get(), solve_batches, nx,
@@ -747,7 +735,6 @@ void solveWithGpuSparse(const Matrix<dcomplex>& a, const Matrix<dcomplex>& b,
   }
 
   if (periodic) {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_finish_cyclic");
     const int block_size = 256;
     const int finish_blocks =
         (static_cast<int>(matrix_values) + block_size - 1) / block_size;
@@ -757,7 +744,6 @@ void solveWithGpuSparse(const Matrix<dcomplex>& a, const Matrix<dcomplex>& b,
   }
 
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_download");
     checkGpu(gpu::runtimeMemcpy(reinterpret_cast<gpu::Complex*>(x.begin()),
                                 scratch.x.get(), matrix_values * sizeof(gpu::Complex),
                                 gpu::runtimeMemcpyDeviceToHost),
@@ -995,10 +981,7 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
   // This is just to silence static analysis
   ASSERT0(ny > 0);
 
-  auto xcmplx3D = [&]() {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::host_matrix_allocate");
-    return Matrix<dcomplex>(nsys, nx);
-  }();
+  auto xcmplx3D = [&]() { return Matrix<dcomplex>(nsys, nx); }();
 
   if (dst) {
     const DSTTransform transform(
@@ -1007,7 +990,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
         isOuterBoundaryFlagSetOnLastX(INVERT_SET), isGlobalFlagSet(INVERT_ZERO_DC));
 
     auto matrices = [&]() {
-      const bout::profiling::ProfileRange range("LaplaceCyclic::transform_forward");
       return transform.forward(*this, rhs, x0, Acoef, C1coef, C2coef, Dcoef);
     }();
 
@@ -1023,17 +1005,14 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
 #endif
     {
       {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::cpu_set_coefficients");
         cr->setCoefs(matrices.a, matrices.b, matrices.c);
       }
       {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::cpu_solve");
         cr->solve(matrices.bcmplx, xcmplx3D);
       }
     }
 
     {
-      const bout::profiling::ProfileRange range("LaplaceCyclic::transform_backward");
       return transform.backward(rhs, xcmplx3D);
     }
   }
@@ -1041,7 +1020,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
   if (use_gpu_sparse
       && canUseResidentFftSolve(*localmesh, getInnerBoundaryFlags(),
                                 getOuterBoundaryFlags())) {
-    const bout::profiling::ProfileRange resident_range("LaplaceCyclic::resident_fft");
     if (!gpu_scratch) {
       gpu_scratch = std::make_unique<LaplaceCyclicGpuScratch>();
     }
@@ -1052,7 +1030,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
       const int nxny = nx * ny;
       const int nmodes = (nz / 2) + 1;
       {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::fft_setup");
         scratch.ensureFft(nz, nxny);
       }
 
@@ -1063,7 +1040,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
       const auto* x0_device =
           (inner_set || outer_set) ? fieldDeviceAlias(&x0(0, 0, 0)) : rhs_device;
       if (rhs_device && x0_device) {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::pack_rhs_device");
         // Field producers may use other streams; preserve host-path ordering.
         checkGpu(cudaDeviceSynchronize(), "wait for FFT input fields");
         const int total = nxny * nz;
@@ -1080,7 +1056,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
           scratch.real_host_size = nxny * nz;
         }
         {
-          const bout::profiling::ProfileRange range("LaplaceCyclic::pack_rhs_host");
           for (int ind = 0; ind < nxny; ++ind) {
             const int ix = xs + (ind / ny);
             const int iy = ys + (ind % ny);
@@ -1095,7 +1070,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
         }
 
         {
-          const bout::profiling::ProfileRange range("LaplaceCyclic::fft_upload");
           checkGpu(
               gpu::runtimeMemcpy(scratch.real_device.get(), std::begin(scratch.real_host),
                                  static_cast<std::size_t>(nxny) * nz * sizeof(BoutReal),
@@ -1104,14 +1078,12 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
         }
       } // Host staging fallback
       {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::fft_forward");
         checkFft(gpu::fftExecD2Z(scratch.forward_plan.get(), scratch.real_device.get(),
                                  scratch.spectral_device.get()),
                  "resident gpu::fftExecD2Z");
       }
 
       {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::fft_to_sparse");
         scratch.rhs.ensure(static_cast<std::size_t>(nsys) * nx);
         const int block_size = 256;
         const int total = nx * ny * nmode;
@@ -1126,7 +1098,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
       const Coordinates* localcoords = localmesh->getCoordinates(location);
       std::array<const double*, 11> coefficient_data{};
       {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::coefficients_access");
         const std::size_t field_size =
             static_cast<std::size_t>(localmesh->LocalNx) * localmesh->LocalNy;
         coefficient_data[0] =
@@ -1170,7 +1141,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
 
       const BoutReal zlength = getUniform(localcoords->zlength());
       {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::build_matrices");
         const int block_size = 256;
         const int total = nx * ny * nmode;
         const int blocks = (total + block_size - 1) / block_size;
@@ -1189,8 +1159,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
       }
 
       if (compare_device_tridag && !compared_device_tridag) {
-        const bout::profiling::ProfileRange range(
-            "LaplaceCyclic::compare_device_tridag_once");
         Matrix<dcomplex> cpu_a(nsys, nx);
         Matrix<dcomplex> cpu_b(nsys, nx);
         Matrix<dcomplex> cpu_c(nsys, nx);
@@ -1303,7 +1271,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
     }
 
     if (localmesh->periodicX) {
-      const bout::profiling::ProfileRange range("LaplaceCyclic::subtract_x_average");
       const int block_size = 256;
       subtractPeriodicXAverage<<<ny, block_size, block_size * sizeof(double)>>>(
           scratch.x.get(), nx, ny, nmode);
@@ -1315,7 +1282,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
       const int nxny = nx * ny;
       const int nmodes = (nz / 2) + 1;
       {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::sparse_to_fft");
         const int block_size = 256;
         const int total = nxny * nmodes;
         const int blocks = (total + block_size - 1) / block_size;
@@ -1327,7 +1293,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
       }
 
       {
-        const bout::profiling::ProfileRange range("LaplaceCyclic::fft_backward");
         checkFft(gpu::fftExecZ2D(scratch.backward_plan.get(),
                                  scratch.spectral_device.get(),
                                  scratch.real_device.get()),
@@ -1335,8 +1300,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
       }
 #if BOUT_HAS_CUDA && !BOUT_HAS_HIP
       if (auto* x_device = fieldDeviceAlias(&x(0, 0, 0))) {
-        const bout::profiling::ProfileRange range(
-            "LaplaceCyclic::unpack_solution_device");
         const int total = nxny * nz;
         unpackFieldFromFft<<<(total + 255) / 256, 256>>>(
             scratch.real_device.get(), x_device, nx, ny, nz, localmesh->LocalNy,
@@ -1352,7 +1315,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
           scratch.real_host_size = nxny * nz;
         }
         {
-          const bout::profiling::ProfileRange range("LaplaceCyclic::fft_download");
           checkGpu(
               gpu::runtimeMemcpy(std::begin(scratch.real_host), scratch.real_device.get(),
                                  static_cast<std::size_t>(nxny) * nz * sizeof(BoutReal),
@@ -1361,8 +1323,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
         }
 
         {
-          const bout::profiling::ProfileRange range(
-              "LaplaceCyclic::unpack_solution_host");
           for (int ind = 0; ind < nxny; ++ind) {
             const int ix = xs + (ind / ny);
             const int iy = ys + (ind % ny);
@@ -1383,7 +1343,6 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
       isOuterBoundaryFlagSetOnLastX(INVERT_SET), isGlobalFlagSet(INVERT_ZERO_DC));
 
   auto matrices = [&]() {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::transform_forward");
     return transform.forward(*this, rhs, x0, Acoef, C1coef, C2coef, Dcoef);
   }();
 
@@ -1399,11 +1358,9 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
 #endif
   {
     {
-      const bout::profiling::ProfileRange range("LaplaceCyclic::cpu_set_coefficients");
       cr->setCoefs(matrices.a, matrices.b, matrices.c);
     }
     {
-      const bout::profiling::ProfileRange range("LaplaceCyclic::cpu_solve");
       cr->solve(matrices.bcmplx, xcmplx3D);
     }
   }
@@ -1432,16 +1389,15 @@ Field3D LaplaceCyclic::solve(const Field3D& rhs, const Field3D& x0) {
   }
 
   {
-    const bout::profiling::ProfileRange range("LaplaceCyclic::transform_backward");
     return transform.backward(rhs, xcmplx3D);
   }
 }
 
-void LaplaceCyclic ::verify_solution(const Matrix<dcomplex>& a_ver,
-                                     const Matrix<dcomplex>& b_ver,
-                                     const Matrix<dcomplex>& c_ver,
-                                     const Matrix<dcomplex>& r_ver,
-                                     const Matrix<dcomplex>& x_sol, const int nsys) {
+void LaplaceCyclic::verify_solution(const Matrix<dcomplex>& a_ver,
+                                    const Matrix<dcomplex>& b_ver,
+                                    const Matrix<dcomplex>& c_ver,
+                                    const Matrix<dcomplex>& r_ver,
+                                    const Matrix<dcomplex>& x_sol, const int nsys) {
   output.write("Verify solution\n");
   const int nx = xe - xs + 1; // Number of X points on this processor,
                               // including boundaries but not guard cells

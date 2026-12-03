@@ -13,7 +13,6 @@
 #include "bout/mesh.hxx"
 #include "bout/openmpwrap.hxx"
 #include "bout/utils.hxx"
-
 #if BOUT_HAS_CUDA
 #include <cuComplex.h>
 #include <cuda_runtime.h>
@@ -190,25 +189,17 @@ auto FFTTransform::forward(const Laplacian& laplacian, const Field3D& rhs,
                            const Field2D& C2coef, const Field2D& Dcoef) const
     -> Matrices {
 
-  auto result = [&]() {
-    const bout::profiling::ProfileRange range("FFTTransform::forward::allocate_matrices");
-    return Matrices(nsys, nx);
-  }();
+  auto result = [&]() { return Matrices(nsys, nx); }();
 
 #if BOUT_HAS_CUDA
   {
-    auto& scratch = [&]() -> auto& {
-      const bout::profiling::ProfileRange range("FFTTransform::forward::scratch_access");
-      return cufftScratch();
-    }();
+    auto& scratch = [&]() -> auto& { return cufftScratch(); }();
     const int nmodes = (nz / 2) + 1;
     {
-      const bout::profiling::ProfileRange range("FFTTransform::forward::fft_setup");
       scratch.ensure(nz, nxny);
     }
 
     {
-      const bout::profiling::ProfileRange range("FFTTransform::forward::pack_rhs_host");
       for (int ind = 0; ind < nxny; ++ind) {
         const int ix = xs + (ind / ny);
         const int iy = ys + (ind % ny);
@@ -222,21 +213,17 @@ auto FFTTransform::forward(const Laplacian& laplacian, const Field3D& rhs,
     }
 
     {
-      const bout::profiling::ProfileRange range("FFTTransform::forward::upload_rhs");
       checkCuda(cudaMemcpy(scratch.real_device.get(), std::begin(scratch.real_host),
                            static_cast<std::size_t>(nxny) * nz * sizeof(BoutReal),
                            cudaMemcpyHostToDevice),
                 "copy rfft input to device");
     }
     {
-      const bout::profiling::ProfileRange range("FFTTransform::forward::fft_execute");
       checkCufft(cufftExecD2Z(scratch.forward_plan.get(), scratch.real_device.get(),
                               scratch.complex_device.get()),
                  "cufftExecD2Z");
     }
     {
-      const bout::profiling::ProfileRange range(
-          "FFTTransform::forward::download_spectrum");
       checkCuda(
           cudaMemcpy(
               reinterpret_cast<cufftDoubleComplex*>(std::begin(scratch.complex_host)),
@@ -247,8 +234,6 @@ auto FFTTransform::forward(const Laplacian& laplacian, const Field3D& rhs,
     }
 
     {
-      const bout::profiling::ProfileRange range(
-          "FFTTransform::forward::transpose_normalize_host");
       const BoutReal fac = 1.0 / nz;
       for (int ind = 0; ind < nxny; ++ind) {
         const int ix = xs + (ind / ny);
@@ -262,7 +247,6 @@ auto FFTTransform::forward(const Laplacian& laplacian, const Field3D& rhs,
   }
 #else
   {
-    const bout::profiling::ProfileRange range("FFTTransform::forward::cpu_fft_transpose");
     BOUT_OMP_PERF(parallel)
     {
       /// Create a local thread-scope working array
@@ -301,8 +285,6 @@ auto FFTTransform::forward(const Laplacian& laplacian, const Field3D& rhs,
   // Get elements of the tridiagonal matrix
   // including boundary conditions
   {
-    const bout::profiling::ProfileRange range(
-        "FFTTransform::forward::build_matrices_cpu");
     BOUT_OMP_PERF(parallel)
     {
       {
