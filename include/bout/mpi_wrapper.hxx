@@ -36,10 +36,17 @@ class MpiWrapper;
 /// then be overloaded for testing purposes.
 class MpiWrapper {
 public:
-  virtual ~MpiWrapper(){};
+  virtual ~MpiWrapper() {};
 
   virtual int MPI_Abort(MPI_Comm comm, int errorcode) {
     return ::MPI_Abort(comm, errorcode);
+  }
+
+  virtual int MPI_Alltoall(const void* sendbuf, int count_send,
+                           MPI_Datatype datatype_send, void* recvbuf, int count_recv,
+                           MPI_Datatype datatype_recv, MPI_Comm comm) {
+    return ::MPI_Alltoall(sendbuf, count_send, datatype_send, recvbuf, count_recv,
+                          datatype_recv, comm);
   }
 
   virtual int MPI_Allreduce(const void* sendbuf, void* recvbuf, int count,

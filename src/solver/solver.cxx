@@ -1081,6 +1081,24 @@ int Solver::getLocalN() {
   return local_N;
 }
 
+int Solver::getLocalStart() {
+  // Cache the value, so this is not repeatedly called.
+  // This value should not change after initialisation
+  static int cacheLocalStart{-1};
+  if (cacheLocalStart != -1) {
+    return cacheLocalStart;
+  }
+
+  // Must be initialised
+  ASSERT0(initialised);
+  std::vector<int> send(NPES, getLocalN());
+  std::vector<int> recv(NPES);
+  bout::globals::mpi->MPI_Alltoall(send.data(), 1, MPI_INT, recv.data(), 1, MPI_INT,
+                                   BoutComm::get());
+  cacheLocalStart = std::accumulate(recv.begin(), recv.begin() + MYPE, 0);
+  return cacheLocalStart;
+}
+
 std::unique_ptr<Solver> Solver::create(Options* opts) {
   return SolverFactory::getInstance().create(opts);
 }
@@ -1267,7 +1285,7 @@ Field3D Solver::globalIndex(int localStart) {
   return index;
 }
 
-Field3D Solver::jacobianIndexBase(int localStart) { return globalIndex(localStart); }
+Field3D Solver::jacobianIndexBase() { return globalIndex(getLocalStart()); }
 
 std::vector<Solver::JacobianVariableMetadata> Solver::getJacobianMetadata2D() const {
   std::vector<JacobianVariableMetadata> metadata;
