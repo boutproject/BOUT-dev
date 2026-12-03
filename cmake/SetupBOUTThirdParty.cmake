@@ -194,30 +194,7 @@ else()
 endif()
 target_link_libraries(bout++ PUBLIC fmt::fmt)
 
-# Enable the same NVTX API and depth counter in the library and its consumers.
-option(USE_NVTX "Enable nested NVTX host profiling ranges" OFF)
-if(USE_NVTX)
-  if(USE_ROCTX)
-    message(FATAL_ERROR "Enable only one of USE_NVTX and USE_ROCTX")
-  endif()
-  find_path(
-    NVTX3_INCLUDE_DIR nvtx3/nvToolsExt.h
-    HINTS ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES}
-          ${CUDA_INCLUDE_DIRS}
-          ${CUDAToolkit_INCLUDE_DIRS}
-          ENV
-          CUDA_HOME
-          ENV
-          CUDA_PATH
-    PATH_SUFFIXES include
-  )
-  if(NOT NVTX3_INCLUDE_DIR)
-    message(FATAL_ERROR "NVTX3 headers not found. Set NVTX3_INCLUDE_DIR")
-  endif()
-  target_compile_definitions(bout++ PUBLIC USE_NVTX=1)
-  target_include_directories(bout++ SYSTEM PUBLIC ${NVTX3_INCLUDE_DIR})
-  target_link_libraries(bout++ PUBLIC ${CMAKE_DL_LIBS})
-endif()
+include(cmake/SetupProfiling.cmake)
 
 option(BOUT_USE_PVODE "Enable support for bundled PVODE" ON)
 if(BOUT_USE_PVODE)

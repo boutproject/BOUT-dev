@@ -94,7 +94,6 @@ CvodeSolver::run
                         SUNDIALS::CVLsDQJtimes
                           CvodeSolver::rhs
                             Solver::run_rhs
-                              HW3D::rhs
 ```
 
 Actual nesting depends on the selected linear/nonlinear solver and callbacks;
