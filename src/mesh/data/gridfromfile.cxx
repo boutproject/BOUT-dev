@@ -571,7 +571,9 @@ bool GridFile::readgrid_3dvar_fft(Mesh* m, const std::string& name, int yread, i
 
   int maxmode = (size[2] - 1) / 2; ///< Maximum mode-number n
 
-  int ncz = m->LocalNz;
+  bout::fft::assertZSerial(*m, "Mesh::get");
+  // Number of Z points, not including Z boundaries
+  const int ncz = m->GlobalNzNoBoundaries;
 
   /// we should be able to replace the following with
   /// var.getCoordinates()->zlength();
@@ -602,7 +604,7 @@ bool GridFile::readgrid_3dvar_fft(Mesh* m, const std::string& name, int yread, i
   }
 
   /// Data for FFT. Only positive frequencies
-  Array<dcomplex> fdata(ncz / 2 + 1);
+  bout::fft::SinglePlanZ fdata(*m);
   Array<BoutReal> zdata(size[2]);
 
   const auto full_var = data[name].as<Tensor<BoutReal>>();
@@ -618,8 +620,8 @@ bool GridFile::readgrid_3dvar_fft(Mesh* m, const std::string& name, int yread, i
       /// Load into dcomplex array
       fdata[0] = zdata[0]; // DC component
 
-      for (int i = 1; i <= ncz / 2; i++) {
-        int modenr = i * zperiod; // Z mode number
+      for (int i = 1; i < fdata.nmodes(); i++) {
+        const int modenr = i * zperiod; // Z mode number
 
         if (modenr <= maxmode) {
           // Have data for this mode
@@ -628,7 +630,7 @@ bool GridFile::readgrid_3dvar_fft(Mesh* m, const std::string& name, int yread, i
           fdata[i] = 0.0;
         }
       }
-      irfft(std::begin(fdata), ncz, &var(jx - xread + xdest, jy - yread + ydest, 0));
+      fdata.reverse(var(jx - xread + xdest, jy - yread + ydest, m->zstart));
     }
   }
 
@@ -714,7 +716,8 @@ bool GridFile::readgrid_perpvar_fft(Mesh* m, const std::string& name, int xread,
 
   int maxmode = (size[1] - 1) / 2; ///< Maximum mode-number n
 
-  int ncz = m->LocalNz;
+  // Number of Z points, not including Z boundaries
+  const int ncz = m->GlobalNzNoBoundaries;
 
   /// we should be able to replace the following with
   /// var.getCoordinates()->zlength();
@@ -745,7 +748,7 @@ bool GridFile::readgrid_perpvar_fft(Mesh* m, const std::string& name, int xread,
   }
 
   /// Data for FFT. Only positive frequencies
-  Array<dcomplex> fdata(ncz / 2 + 1);
+  bout::fft::SinglePlanZ fdata(*m);
   Array<BoutReal> zdata(size[1]);
 
   const auto full_var = option.as<Matrix<BoutReal>>();
@@ -759,7 +762,7 @@ bool GridFile::readgrid_perpvar_fft(Mesh* m, const std::string& name, int xread,
     /// Load into dcomplex array
     fdata[0] = zdata[0]; // DC component
 
-    for (int i = 1; i <= ncz / 2; i++) {
+    for (int i = 1; i < fdata.nmodes(); i++) {
       int modenr = i * zperiod; // Z mode number
 
       if (modenr <= maxmode) {
@@ -769,7 +772,7 @@ bool GridFile::readgrid_perpvar_fft(Mesh* m, const std::string& name, int xread,
         fdata[i] = 0.0;
       }
     }
-    irfft(std::begin(fdata), ncz, &var(jx - xread + xdest, 0));
+    fdata.reverse(var(jx - xread + xdest, m->zstart));
   }
 
   return true;

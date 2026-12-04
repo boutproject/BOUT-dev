@@ -11,16 +11,13 @@
 #include <bout/utils.hxx>
 
 LaplaceXZcyclic::LaplaceXZcyclic(Mesh* m, Options* options, const CELL_LOC loc)
-    : LaplaceXZ(m, options, loc) {
+  : LaplaceXZ(m, options, loc), k1d(*localmesh), k1d_2(*localmesh) {
   // Note: `m` may be nullptr, but localmesh is set in LaplaceXZ base constructor
   bout::fft::assertZSerial(*localmesh, "`cyclic` X-Z inversion");
 
-  // Number of Z Fourier modes, including DC
-  nmode = (localmesh->LocalNz) / 2 + 1;
-
   // Number of independent systems of
   // equations to solve
-  nsys = nmode * (localmesh->yend - localmesh->ystart + 1);
+  nsys = k1d.nmodes() * (localmesh->yend - localmesh->ystart + 1);
 
   // Start and end X index
   xstart = localmesh->xstart; // Starting X index
@@ -41,9 +38,6 @@ LaplaceXZcyclic::LaplaceXZcyclic(Mesh* m, Options* options, const CELL_LOC loc)
   ccoef.reallocate(nsys, nloc);
   xcmplx.reallocate(nsys, nloc);
   rhscmplx.reallocate(nsys, nloc);
-
-  k1d.reallocate((localmesh->LocalNz) / 2 + 1);
-  k1d_2.reallocate((localmesh->LocalNz) / 2 + 1);
 
   // Create a cyclic reduction object, operating on dcomplex values
   cr = bout::utils::make_unique<CyclicReduce<dcomplex>>(localmesh->getXcomm(), nloc);
@@ -79,7 +73,7 @@ void LaplaceXZcyclic::setCoefs(const Field2D& A2D, const Field2D& B2D) {
   int ind = 0;
   const BoutReal zlength = getUniform(coord->zlength());
   for (int y = localmesh->ystart; y <= localmesh->yend; y++) {
-    for (int kz = 0; kz < nmode; kz++) {
+    for (int kz = 0; kz < k1d.nmodes(); kz++) {
       BoutReal kwave = kz * 2.0 * PI / zlength;
 
       if (localmesh->firstX()) {
@@ -181,9 +175,9 @@ Field3D LaplaceXZcyclic::solve(const Field3D& rhs, const Field3D& x0) {
 
       if (inner_boundary_flags & INVERT_SET) {
         // Fourier transform x0 in Z at xstart-1 and xstart
-        rfft(&x0(localmesh->xstart - 1, y, 0), localmesh->LocalNz, std::begin(k1d));
-        rfft(&x0(localmesh->xstart, y, 0), localmesh->LocalNz, std::begin(k1d_2));
-        for (int kz = 0; kz < nmode; kz++) {
+        k1d.forward(x0(localmesh->xstart - 1, y, localmesh->zstart));
+        k1d_2.forward(x0(localmesh->xstart, y, localmesh->zstart));
+        for (int kz = 0; kz < k1d.nmodes(); kz++) {
           // Use the same coefficients as applied to the solution
           // so can either set gradient or value
           rhscmplx(ind + kz, 0) =
@@ -191,16 +185,16 @@ Field3D LaplaceXZcyclic::solve(const Field3D& rhs, const Field3D& x0) {
         }
       } else if (inner_boundary_flags & INVERT_RHS) {
         // Fourier transform rhs in Z at xstart-1 and xstart
-        rfft(&rhs(localmesh->xstart - 1, y, 0), localmesh->LocalNz, std::begin(k1d));
-        rfft(&rhs(localmesh->xstart, y, 0), localmesh->LocalNz, std::begin(k1d_2));
-        for (int kz = 0; kz < nmode; kz++) {
+        k1d.forward(rhs(localmesh->xstart - 1, y, localmesh->zstart));
+        k1d_2.forward(rhs(localmesh->xstart, y, localmesh->zstart));
+        for (int kz = 0; kz < k1d.nmodes(); kz++) {
           // Use the same coefficients as applied to the solution
           // so can either set gradient or value
           rhscmplx(ind + kz, 0) =
               bcoef(ind + kz, 0) * k1d[kz] + ccoef(ind + kz, 0) * k1d_2[kz];
         }
       } else {
-        for (int kz = 0; kz < nmode; kz++) {
+        for (int kz = 0; kz < k1d.nmodes(); kz++) {
           rhscmplx(ind + kz, 0) = 0.0;
         }
       }
@@ -209,8 +203,8 @@ Field3D LaplaceXZcyclic::solve(const Field3D& rhs, const Field3D& x0) {
     // Bulk of the domain
     for (int x = localmesh->xstart; x <= localmesh->xend; x++) {
       // Fourier transform RHS
-      rfft(&rhs(x, y, 0), localmesh->LocalNz, std::begin(k1d));
-      for (int kz = 0; kz < nmode; kz++) {
+      k1d.forward(rhs(x, y, localmesh->zstart));
+      for (int kz = 0; kz < k1d.nmodes(); kz++) {
         rhscmplx(ind + kz, x - xstart) = k1d[kz];
       }
     }
@@ -220,9 +214,9 @@ Field3D LaplaceXZcyclic::solve(const Field3D& rhs, const Field3D& x0) {
       // Outer X boundary
       if (outer_boundary_flags & INVERT_SET) {
         // Fourier transform x0 in Z at xend and xend+1
-        rfft(&x0(localmesh->xend, y, 0), localmesh->LocalNz, std::begin(k1d));
-        rfft(&x0(localmesh->xend + 1, y, 0), localmesh->LocalNz, std::begin(k1d_2));
-        for (int kz = 0; kz < nmode; kz++) {
+        k1d.forward(x0(localmesh->xend, y, localmesh->zstart));
+        k1d_2.forward(x0(localmesh->xend + 1, y, localmesh->zstart));
+        for (int kz = 0; kz < k1d.nmodes(); kz++) {
           // Use the same coefficients as applied to the solution
           // so can either set gradient or value
           rhscmplx(ind + kz, nloc - 1) =
@@ -230,25 +224,25 @@ Field3D LaplaceXZcyclic::solve(const Field3D& rhs, const Field3D& x0) {
         }
       } else if (outer_boundary_flags & INVERT_RHS) {
         // Fourier transform rhs in Z at xstart-1 and xstart
-        rfft(&rhs(localmesh->xend, y, 0), localmesh->LocalNz, std::begin(k1d));
-        rfft(&rhs(localmesh->xend + 1, y, 0), localmesh->LocalNz, std::begin(k1d_2));
-        for (int kz = 0; kz < nmode; kz++) {
+        k1d.forward(rhs(localmesh->xend, y, localmesh->zstart));
+        k1d_2.forward(rhs(localmesh->xend + 1, y, localmesh->zstart));
+        for (int kz = 0; kz < k1d.nmodes(); kz++) {
           // Use the same coefficients as applied to the solution
           // so can either set gradient or value
           rhscmplx(ind + kz, nloc - 1) =
               acoef(ind + kz, nloc - 1) * k1d[kz] + bcoef(ind + kz, nloc - 1) * k1d_2[kz];
         }
       } else {
-        for (int kz = 0; kz < nmode; kz++) {
+        for (int kz = 0; kz < k1d.nmodes(); kz++) {
           rhscmplx(ind + kz, nloc - 1) = 0.0;
         }
       }
 
-      for (int kz = 0; kz < nmode; kz++) {
+      for (int kz = 0; kz < k1d.nmodes(); kz++) {
         rhscmplx(ind + kz, nloc - 1) = 0.0;
       }
     }
-    ind += nmode;
+    ind += k1d.nmodes();
   }
 
   // Solve tridiagonal systems
@@ -261,14 +255,14 @@ Field3D LaplaceXZcyclic::solve(const Field3D& rhs, const Field3D& x0) {
   ind = 0;
   for (int y = localmesh->ystart; y <= localmesh->yend; y++) {
     for (int x = xstart; x <= xend; x++) {
-      for (int kz = 0; kz < nmode; kz++) {
+      for (int kz = 0; kz < k1d.nmodes(); kz++) {
         k1d[kz] = xcmplx(ind + kz, x - xstart);
       }
 
       // This shifts back to field-aligned coordinates
-      irfft(std::begin(k1d), localmesh->LocalNz, &result(x, y, 0));
+      k1d.reverse(result(x, y, localmesh->zstart));
     }
-    ind += nmode;
+    ind += k1d.nmodes();
   }
 
   return result;
