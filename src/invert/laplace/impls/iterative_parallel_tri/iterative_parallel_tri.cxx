@@ -250,7 +250,8 @@ FieldPerp LaplaceIPT::solve(const FieldPerp& b, const FieldPerp& x0) {
 
   jy = b.getIndex();
 
-  const int ncz = localmesh->LocalNz; // Number of local z points
+  // Number of interior z points
+  const int ncz = localmesh->GlobalNzNoBoundaries;
 
   xs = localmesh->xstart; // First interior point
   xe = localmesh->xend;   // Last interior point
@@ -308,9 +309,9 @@ FieldPerp LaplaceIPT::solve(const FieldPerp& b, const FieldPerp& x0) {
     if ((invert_inner_boundary and (ix < inbndry))
         or (invert_outer_boundary and (ncx - ix - 1 < outbndry))) {
       // Use the values in x0 in the boundary
-      rfft(x0[ix], ncz, &bk(ix, 0));
+      rfft(&x0(ix, localmesh->zstart), ncz, &bk(ix, 0));
     } else {
-      rfft(b[ix], ncz, &bk(ix, 0));
+      rfft(&b(ix, localmesh->zstart), ncz, &bk(ix, 0));
     }
   }
   /// SCOREP_USER_REGION_END(fftloop);
@@ -634,7 +635,7 @@ FieldPerp LaplaceIPT::solve(const FieldPerp& b, const FieldPerp& x0) {
       xk(ix, 0) = 0.0;
     }
 
-    irfft(&xk(ix, 0), ncz, x[ix]);
+    irfft(&xk(ix, 0), ncz, &x(ix, localmesh->zstart));
 
 #if CHECK > 2
     for (int kz = 0; kz < ncz; kz++) {

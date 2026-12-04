@@ -48,7 +48,7 @@
 
 LaplaceSPT::LaplaceSPT(Options* opt, const CELL_LOC loc, Mesh* mesh_in,
                        Solver* UNUSED(solver))
-    : Laplacian(opt, loc, mesh_in), Acoef(0.0), Ccoef(1.0), Dcoef(1.0) {
+    : Laplacian(opt, loc, mesh_in), Acoef(0.0), Ccoef(1.0), Dcoef(1.0), dc1d(*localmesh) {
 
   bout::fft::assertZSerial(*localmesh, "`spt` inversion");
 
@@ -76,10 +76,6 @@ LaplaceSPT::LaplaceSPT(Options* opt, const CELL_LOC loc, Mesh* mesh_in,
   for (int jy = ys; jy <= ye; jy++) {
     alldata[jy - ys].comm_tag = SPT_DATA + jy; // Give each one a different tag
   }
-
-  // Temporary array for taking FFTs
-  int ncz = localmesh->LocalNz;
-  dc1d.reallocate(ncz / 2 + 1);
 }
 
 FieldPerp LaplaceSPT::solve(const FieldPerp& b) { return solve(b, b); }
@@ -309,11 +305,8 @@ int LaplaceSPT::start(const FieldPerp& b, SPT_data& data) {
           ->LocalNx); // Make sure data is allocated. Already allocated -> does nothing
 
   /// Take FFTs of data
-
-  int ncz = localmesh->LocalNz;
-
   for (int ix = 0; ix < localmesh->LocalNx; ix++) {
-    rfft(b[ix], ncz, std::begin(dc1d));
+    dc1d.forward(b(ix, localmesh->zstart));
     for (int kz = 0; kz <= maxmode; kz++) {
       data.bk(kz, ix) = dc1d[kz];
     }
@@ -493,8 +486,7 @@ int LaplaceSPT::next(SPT_data& data) {
 /// @param[inout] data   Structure keeping track of calculation
 /// @param[out]   x      The result
 void LaplaceSPT::finish(SPT_data& data, FieldPerp& x) {
-  int ncx = localmesh->LocalNx - 1;
-  int ncz = localmesh->LocalNz;
+  const int ncx = localmesh->LocalNx - 1;
 
   ASSERT1(x.getLocation() == location);
 
@@ -512,7 +504,7 @@ void LaplaceSPT::finish(SPT_data& data, FieldPerp& x) {
     for (int kz = 0; kz <= maxmode; kz++) {
       dc1d[kz] = data.xk(kz, ix);
     }
-    for (int kz = maxmode + 1; kz <= ncz / 2; kz++) {
+    for (int kz = maxmode + 1; kz < dc1d.nmodes(); kz++) {
       dc1d[kz] = 0.0;
     }
 
@@ -520,7 +512,7 @@ void LaplaceSPT::finish(SPT_data& data, FieldPerp& x) {
       dc1d[0] = 0.0;
     }
 
-    irfft(std::begin(dc1d), ncz, x[ix]);
+    dc1d.reverse(x(ix, localmesh->zstart));
   }
 
   if (!localmesh->firstX()) {

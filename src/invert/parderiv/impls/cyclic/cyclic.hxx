@@ -101,6 +101,7 @@ private:
   Field2D A{0.0}, B{0.0}, C{0.0}, D{0.0}, E{0.0};
   Field2D sg; // Coefficient of DDY contribution to Grad2_par2
 
+  /// Number of k equations to solve for each x location
   int nsys;
 };
 

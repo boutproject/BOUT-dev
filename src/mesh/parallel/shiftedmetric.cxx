@@ -63,7 +63,7 @@ void ShiftedMetric::cachePhases() {
   // As we're attached to a mesh we can expect the z direction to
   // not change once we've been created so precalculate the complex
   // phases used in transformations
-  nmodes = mesh.LocalNz / 2 + 1;
+  nmodes = (mesh.GlobalNzNoBoundaries / 2) + 1;
 
   // Allocate storage for our 3d phase information.
   fromAlignedPhs = Tensor<dcomplex>(mesh.LocalNx, mesh.LocalNy, nmodes);
@@ -161,7 +161,7 @@ Field3D ShiftedMetric::shiftZ(const Field3D& f, const Tensor<dcomplex>& phs,
   ASSERT1(f.getMesh() == &mesh);
   ASSERT1(f.getLocation() == location);
 
-  if (mesh.LocalNz == 1) {
+  if (mesh.GlobalNzNoBoundaries == 1) {
     // Shifting does not change the array values
     Field3D result = copy(f).setDirectionY(y_direction_out);
     return result;
@@ -170,7 +170,7 @@ Field3D ShiftedMetric::shiftZ(const Field3D& f, const Tensor<dcomplex>& phs,
   Field3D result{emptyFrom(f).setDirectionY(y_direction_out)};
 
   BOUT_FOR(i, mesh.getRegion2D(region)) {
-    shiftZ(&f(i, 0), &phs(i.x(), i.y(), 0), &result(i, 0));
+    shiftZ(&f(i, mesh.zstart), &phs(i.x(), i.y(), mesh.zstart), &result(i, mesh.zstart));
   }
 
   return result;
@@ -182,7 +182,7 @@ FieldPerp ShiftedMetric::shiftZ(const FieldPerp& f, const Tensor<dcomplex>& phs,
   ASSERT1(f.getMesh() == &mesh);
   ASSERT1(f.getLocation() == location);
 
-  if (mesh.LocalNz == 1) {
+  if (mesh.GlobalNzNoBoundaries == 1) {
     // Shifting does not change the array values
     FieldPerp result = copy(f).setDirectionY(y_direction_out);
     return result;
@@ -193,7 +193,7 @@ FieldPerp ShiftedMetric::shiftZ(const FieldPerp& f, const Tensor<dcomplex>& phs,
   int y = f.getIndex();
   // Note that this loop is essentially hardcoded to be RGN_NOX
   for (int i = mesh.xstart; i <= mesh.xend; ++i) {
-    shiftZ(&f(i, 0), &phs(i, y, 0), &result(i, 0));
+    shiftZ(&f(i, mesh.zstart), &phs(i, y, mesh.zstart), &result(i, mesh.zstart));
   }
 
   return result;
@@ -204,25 +204,24 @@ void ShiftedMetric::shiftZ(const BoutReal* in, const dcomplex* phs, BoutReal* ou
   // TODO: This static keyword is a hotfix and should be removed in
   //      future iterations. It is here because otherwise many allocations
   //      lead to very poor performance
-  static Array<dcomplex> cmplx(nmodes);
+  static bout::fft::PlanZ cmplx(mesh);
 #warning static hotfix used in ShiftedMetric::shiftZ. Not thread-safe.
 #else
-  Array<dcomplex> cmplx(nmodes);
+  bout::fft::SinglePlanZ cmplx(mesh);
 #endif
 
-  // Take forward FFT
-  rfft(in, mesh.LocalNz, &cmplx[0]);
+  cmplx.forward(*in);
 
   // Following is an algorithm approach to write a = a*b where a and b are
   // vectors of dcomplex.
   //  std::transform(cmplxOneOff.begin(),cmplxOneOff.end(), ptr.begin(),
   //		 cmplxOneOff.begin(), std::multiplies<dcomplex>());
 
-  for (int jz = 1; jz < nmodes; jz++) {
+  for (int jz = 1; jz < cmplx.nmodes(); jz++) {
     cmplx[jz] *= phs[jz];
   }
 
-  irfft(&cmplx[0], mesh.LocalNz, out); // Reverse FFT
+  cmplx.reverse(*out);
 }
 
 #if BOUT_HAS_CUDA
@@ -500,9 +499,10 @@ void ShiftedMetric::calcParallelSlices(Field3D& f) {
   f.splitParallelSlices();
 
 #if BOUT_HAS_CUDA
-  const bool cuda_fft_supported = mesh.LocalNz == 16 || mesh.LocalNz == 32
-                                  || mesh.LocalNz == 64 || mesh.LocalNz == 128
-                                  || mesh.LocalNz == 256 || mesh.LocalNz == 512;
+  const bool cuda_fft_supported =
+      mesh.GlobalNzNoBoundaries == 16 || mesh.GlobalNzNoBoundaries == 32
+      || mesh.GlobalNzNoBoundaries == 64 || mesh.GlobalNzNoBoundaries == 128
+      || mesh.GlobalNzNoBoundaries == 256 || mesh.GlobalNzNoBoundaries == 512;
 
   if (!cuda_fft_supported) {
     for (const auto& phase : parallel_slice_phases) {
@@ -513,8 +513,9 @@ void ShiftedMetric::calcParallelSlices(Field3D& f) {
         const int ix = i.x();
         const int iy = i.y();
         const int iy_offset = iy + phase.y_offset;
-        shiftZ(&(f(ix, iy_offset, 0)), &(phase.phase_shift(ix, iy, 0)),
-               &(f_slice(ix, iy_offset, 0)));
+        shiftZ(&(f(ix, iy_offset, mesh.zstart)),
+               &(phase.phase_shift(ix, iy, mesh.zstart)),
+               &(f_slice(ix, iy_offset, mesh.zstart)));
       }
     }
     return;
@@ -571,15 +572,16 @@ void ShiftedMetric::calcParallelSlices(Field3D& f) {
       const int iy = idx_s.y();
       const int iy_offset = iy + phase.y_offset;
 
-      blocks_in[block_idx] = &f(ix, iy_offset, 0);
-      blocks_out[block_idx] = &f_slice(ix, iy_offset, 0);
-      phs_in[block_idx] = reinterpret_cast<const double2*>(&phase.phase_shift(ix, iy, 0));
+      blocks_in[block_idx] = &f(ix, iy_offset, mesh.zstart);
+      blocks_out[block_idx] = &f_slice(ix, iy_offset, mesh.zstart);
+      phs_in[block_idx] =
+          reinterpret_cast<const double2*>(&phase.phase_shift(ix, iy, mesh.zstart));
 
       block_idx++;
     }
 
-    shiftZ_block_fft(mesh.LocalNz, &blocks_in[0], &blocks_out[0], &phs_in[0], nblocks,
-                     nbatches, stream.get());
+    shiftZ_block_fft(mesh.GlobalNzNoBoundaries, &blocks_in[0], &blocks_out[0], &phs_in[0],
+                     nblocks, nbatches, stream.get());
   }
 
   // Synchronize to ensure all shifts are complete.
@@ -593,8 +595,8 @@ void ShiftedMetric::calcParallelSlices(Field3D& f) {
       const int ix = i.x();
       const int iy = i.y();
       const int iy_offset = iy + phase.y_offset;
-      shiftZ(&(f(ix, iy_offset, 0)), &(phase.phase_shift(ix, iy, 0)),
-             &(f_slice(ix, iy_offset, 0)));
+      shiftZ(&(f(ix, iy_offset, mesh.zstart)), &(phase.phase_shift(ix, iy, mesh.zstart)),
+             &(f_slice(ix, iy_offset, mesh.zstart)));
     }
   }
 #endif
@@ -607,17 +609,12 @@ ShiftedMetric::shiftZ(const Field3D& f,
   ASSERT1(f.getLocation() == location);
   ASSERT1(f.getDirectionY() == YDirectionType::Standard);
 
-  const int nmodes = mesh.LocalNz / 2 + 1;
-
   // FFT in Z of input field at each (x, y) point
-  Matrix<Array<dcomplex>> f_fft(mesh.LocalNx, mesh.LocalNy);
-  f_fft = Array<dcomplex>(nmodes);
+  Matrix<bout::fft::SinglePlanZ> f_fft(mesh.LocalNx, mesh.LocalNy);
+  f_fft = bout::fft::SinglePlanZ(mesh);
 
   BOUT_FOR(i, mesh.getRegion2D("RGN_ALL")) {
-    int ix = i.x();
-    int iy = i.y();
-    f_fft(ix, iy).ensureUnique();
-    rfft(&f(i, 0), mesh.LocalNz, f_fft(ix, iy).begin());
+    f_fft(i.x(), i.y()).forward(f(i, mesh.zstart));
   }
 
   std::vector<Field3D> results{};
@@ -629,17 +626,17 @@ ShiftedMetric::shiftZ(const Field3D& f,
 
     BOUT_FOR(i, mesh.getRegion2D("RGN_NOY")) {
       // Deep copy the FFT'd field
-      int ix = i.x();
-      int iy = i.y();
+      const int ix = i.x();
+      const int iy = i.y();
 
-      Array<dcomplex> shifted_temp(f_fft(ix, iy + phase.y_offset));
+      auto shifted_temp(f_fft(ix, iy + phase.y_offset));
       shifted_temp.ensureUnique();
 
-      for (int jz = 1; jz < nmodes; ++jz) {
+      for (int jz = 1; jz < shifted_temp.nmodes(); ++jz) {
         shifted_temp[jz] *= phase.phase_shift(ix, iy, jz);
       }
 
-      irfft(shifted_temp.begin(), mesh.LocalNz, &current_result(i.yp(phase.y_offset), 0));
+      shifted_temp.reverse(current_result(i.yp(phase.y_offset), mesh.zstart));
     }
   }
 

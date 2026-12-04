@@ -456,7 +456,7 @@ void DST([[maybe_unused]] const BoutReal* in, [[maybe_unused]] int length,
 #endif
 }
 
-void DST_rev([[maybe_unused]] dcomplex* in, [[maybe_unused]] int length,
+void DST_rev([[maybe_unused]] const dcomplex* in, [[maybe_unused]] int length,
              [[maybe_unused]] BoutReal* out) {
 #if !BOUT_HAS_FFTW
   throw BoutException("This instance of BOUT++ has been compiled without fftw support.");
@@ -546,5 +546,10 @@ void assertZSerial(const Mesh& mesh, std::string_view name) {
   }
 }
 #endif
+
+SinglePlanZ::SinglePlanZ(const Mesh& mesh)
+    : ncz(mesh.zend - mesh.zstart + 1), nmodes_((ncz / 2) + 1), data(nmodes_) {
+  data.ensureUnique();
+}
 } // namespace fft
 } // namespace bout
