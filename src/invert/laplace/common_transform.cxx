@@ -36,8 +36,7 @@ auto FFTTransform::forward(const Laplacian& laplacian, const Field3D& rhs,
   BOUT_OMP_PERF(parallel)
   {
     /// Create a local thread-scope working array
-    // ZFFT routine expects input of this length
-    auto k1d = Array<dcomplex>((nz / 2) + 1);
+    bout::fft::SinglePlanZ k1d(*localmesh);
 
     // Loop over X and Y indices, including boundaries but not guard cells
     // (unless periodic in x)
@@ -52,9 +51,9 @@ auto FFTTransform::forward(const Laplacian& laplacian, const Field3D& rhs,
           || ((localmesh->LocalNx - ix - 1 < outbndry)
               and outer_boundary_set_on_last_x)) {
         // Use the values in x0 in the boundary
-        rfft(&(x0(ix, iy, zs)), nz, std::begin(k1d));
+        k1d.forward(x0(ix, iy, zs));
       } else {
-        rfft(&(rhs(ix, iy, zs)), nz, std::begin(k1d));
+        k1d.forward(rhs(ix, iy, zs));
       }
 
       // Copy into array, transposing so kz is first index
@@ -87,8 +86,7 @@ auto FFTTransform::backward(const Field3D& rhs, const Matrix<dcomplex>& xcmplx3D
   BOUT_OMP_PERF(parallel)
   {
     /// Create a local thread-scope working array
-    // ZFFT routine expects input of this length
-    auto k1d = Array<dcomplex>((nz / 2) + 1);
+    bout::fft::SinglePlanZ k1d(*localmesh);
 
     BOUT_OMP_PERF(for nowait)
     for (int ind = 0; ind < nxny; ++ind) { // Loop over X and Y
@@ -107,7 +105,7 @@ auto FFTTransform::backward(const Field3D& rhs, const Matrix<dcomplex>& xcmplx3D
         k1d[kz] = 0.0; // Filtering out all higher harmonics
       }
 
-      irfft(std::begin(k1d), nz, &(x(ix, iy, zs)));
+      k1d.reverse(x(ix, iy, zs));
     }
   }
 
@@ -125,8 +123,7 @@ auto FFTTransform::forward(const Laplacian& laplacian, const FieldPerp& rhs,
   BOUT_OMP_PERF(parallel)
   {
     /// Create a local thread-scope working array
-    // ZFFT routine expects input of this length
-    auto k1d = Array<dcomplex>((nz / 2) + 1);
+    bout::fft::SinglePlanZ k1d(*localmesh);
 
     // Loop over X indices, including boundaries but not guard
     // cells (unless periodic in x)
@@ -138,9 +135,9 @@ auto FFTTransform::forward(const Laplacian& laplacian, const FieldPerp& rhs,
           || ((localmesh->LocalNx - ix - 1 < outbndry)
               and outer_boundary_set_on_last_x)) {
         // Use the values in x0 in the boundary
-        rfft(&(x0(ix, zs)), nz, std::begin(k1d));
+        k1d.forward(x0(ix, zs));
       } else {
-        rfft(&(rhs(ix, zs)), nz, std::begin(k1d));
+        k1d.forward(rhs(ix, zs));
       }
 
       // Copy into array, transposing so kz is first index
@@ -170,8 +167,7 @@ auto FFTTransform::backward(const FieldPerp& rhs, const Matrix<dcomplex>& xcmplx
   BOUT_OMP_PERF(parallel)
   {
     /// Create a local thread-scope working array
-    // ZFFT routine expects input of this length
-    auto k1d = Array<dcomplex>((nz / 2) + 1);
+    bout::fft::SinglePlanZ k1d(*localmesh);
 
     BOUT_OMP_PERF(for nowait)
     for (int ix = xs; ix <= xe; ++ix) {
@@ -187,7 +183,7 @@ auto FFTTransform::backward(const FieldPerp& rhs, const Matrix<dcomplex>& xcmplx
         k1d[kz] = 0.0; // Filtering out all higher harmonics
       }
 
-      irfft(std::begin(k1d), nz, &(x(ix, zs)));
+      k1d.reverse(x(ix, zs));
     }
   }
 
@@ -309,8 +305,7 @@ auto DSTTransform::forward(const Laplacian& laplacian, const FieldPerp& rhs,
   BOUT_OMP_PERF(parallel)
   {
     /// Create a local thread-scope working array
-    // ZDST routine expects input of this length
-    auto k1d = Array<dcomplex>((nz / 2) + 1);
+    bout::fft::SinglePlanZ k1d(*localmesh);
 
     // Loop over X indices, including boundaries but not guard
     // cells (unless periodic in x)
@@ -322,9 +317,9 @@ auto DSTTransform::forward(const Laplacian& laplacian, const FieldPerp& rhs,
           || ((localmesh->LocalNx - ix - 1 < outbndry)
               and outer_boundary_set_on_last_x)) {
         // Use the values in x0 in the boundary
-        rfft(&(x0(ix, zs)), nz, std::begin(k1d));
+        k1d.forward(x0(ix, zs));
       } else {
-        rfft(&(rhs(ix, zs)), nz, std::begin(k1d));
+        k1d.forward(rhs(ix, zs));
       }
 
       // Copy into array, transposing so kz is first index
@@ -354,8 +349,7 @@ auto DSTTransform::backward(const FieldPerp& rhs, const Matrix<dcomplex>& xcmplx
   BOUT_OMP_PERF(parallel)
   {
     /// Create a local thread-scope working array
-    // ZDST routine expects input of this length
-    auto k1d = Array<dcomplex>((nz / 2) + 1);
+    bout::fft::SinglePlanZ k1d(*localmesh);
 
     BOUT_OMP_PERF(for nowait)
     for (int ix = xs; ix < xe; ++ix) {
@@ -371,7 +365,7 @@ auto DSTTransform::backward(const FieldPerp& rhs, const Matrix<dcomplex>& xcmplx
         k1d[kz] = 0.0; // Filtering out all higher harmonics
       }
 
-      irfft(std::begin(k1d), nz, &(x(ix, zs)));
+      k1d.reverse(x(ix, zs));
     }
   }
 

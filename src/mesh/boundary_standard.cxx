@@ -2894,12 +2894,11 @@ void BoundaryNeumann::apply([[maybe_unused]] Field2D& f, [[maybe_unused]] BoutRe
     Mesh* mesh = bndry->localmesh;
     ASSERT1(mesh == f.getMesh());
     bout::fft::assertZSerial(*mesh, "Zero Laplace on Field3D");
-    int ncz = mesh->LocalNz;
 
     Coordinates* metric = f.getCoordinates();
 
-    Array<dcomplex> c0(ncz / 2 + 1);
-    Array<dcomplex> c1(ncz / 2 + 1);
+    bout::fft::SinglePlanZ c0(*mesh);
+    bout::fft::SinglePlanZ c1(*mesh);
 
     if ((bndry->location != BNDRY_XIN) && (bndry->location != BNDRY_XOUT)) {
       // Can't apply this boundary condition to non-X boundaries
@@ -2917,8 +2916,8 @@ void BoundaryNeumann::apply([[maybe_unused]] Field2D& f, [[maybe_unused]] BoutRe
       int y = bndry->y;
 
       // Take FFT of last 2 points in domain
-      rfft(f(x - bx, y), mesh->LocalNz, c0.begin());
-      rfft(f(x - 2 * bx, y), mesh->LocalNz, c1.begin());
+      c0.forward(f(x - bx, y, mesh->zstart));
+      c1.forward(f(x - 2 * bx, y, mesh->zstart));
       c1[0] = c0[0] - c1[0]; // Only need gradient
 
       // Solve  metric->g11()*d2f/dx2 - metric->g33()*kz^2f = 0
@@ -2932,13 +2931,13 @@ void BoundaryNeumann::apply([[maybe_unused]] Field2D& f, [[maybe_unused]] BoutRe
         // kz != 0 solution
         BoutReal coef =
             -1.0 * sqrt(metric->g33(x, y) / metric->g11(x, y)) * metric->dx(x, y);
-        for (int jz = 1; jz <= ncz / 2; jz++) {
-          BoutReal kwave =
+        for (int jz = 1; jz < c0.nmodes(); jz++) {
+          const BoutReal kwave =
               jz * 2.0 * PI / metric->zlength()(x, y); // wavenumber in [rad^-1]
           c0[jz] *= exp(coef * kwave);                 // The decaying solution only
         }
         // Reverse FFT
-        irfft(c0.begin(), mesh->LocalNz, f(x, y));
+        c0.reverse(f(x, y, mesh->zstart));
 
         bndry->nextX();
         x = bndry->x;
@@ -3002,8 +3001,9 @@ void BoundaryNeumann::apply([[maybe_unused]] Field2D& f, [[maybe_unused]] BoutRe
 
     ASSERT0(ncz % 2 == 0); // Allocation assumes even number
 
-    // allocate memory
-    Array<dcomplex> c0(ncz / 2 + 1), c1(ncz / 2 + 1), c2(ncz / 2 + 1);
+    bout::fft::SinglePlanZ c0(*mesh);
+    bout::fft::SinglePlanZ c1(*mesh);
+    bout::fft::SinglePlanZ c2(*mesh);
 
     if ((bndry->location != BNDRY_XIN) && (bndry->location != BNDRY_XOUT)) {
       // Can't apply this boundary condition to non-X boundaries
@@ -3021,8 +3021,8 @@ void BoundaryNeumann::apply([[maybe_unused]] Field2D& f, [[maybe_unused]] BoutRe
       int y = bndry->y;
 
       // Take FFT of last 2 points in domain
-      rfft(f(x - bx, y), ncz, c1.begin());
-      rfft(f(x - 2 * bx, y), ncz, c2.begin());
+      c1.forward(f(x - bx, y, mesh->zstart));
+      c1.forward(f(x - 2 * bx, y, mesh->zstart));
 
       // Loop in X towards edge of domain
       do {
@@ -3035,8 +3035,7 @@ void BoundaryNeumann::apply([[maybe_unused]] Field2D& f, [[maybe_unused]] BoutRe
           }
           c0[jz] = -(lb * c1[jz] + lc * c2[jz]) / la;
         }
-        // Reverse FFT
-        irfft(c0.begin(), ncz, f(x, y));
+        c0.reverse(f(x, y, mesh->zstart));
         // cycle c0 -> c1 -> c2 -> c0
         swap(c0, c2);
         swap(c2, c1);
@@ -3111,10 +3110,9 @@ void BoundaryNeumann::apply([[maybe_unused]] Field2D& f, [[maybe_unused]] BoutRe
 
     Coordinates* metric = f.getCoordinates();
 
-    int ncz = mesh->LocalNz;
-
-    // Allocate memory
-    Array<dcomplex> c0(ncz / 2 + 1), c1(ncz / 2 + 1), c2(ncz / 2 + 1);
+    bout::fft::SinglePlanZ c0(*mesh);
+    bout::fft::SinglePlanZ c1(*mesh);
+    bout::fft::SinglePlanZ c2(*mesh);
 
     int bx = bndry->bx;
     // Loop over the Y dimension
@@ -3123,13 +3121,13 @@ void BoundaryNeumann::apply([[maybe_unused]] Field2D& f, [[maybe_unused]] BoutRe
       int y = bndry->y;
 
       // Take FFT of last 3 points in domain
-      rfft(f(x - bx, y), ncz, c0.begin());
-      rfft(f(x - 2 * bx, y), ncz, c1.begin());
-      rfft(f(x - 3 * bx, y), ncz, c2.begin());
+      c0.forward(f(x - bx, y, mesh->zstart));
+      c1.forward(f(x - 2 * bx, y, mesh->zstart));
+      c2.forward(f(x - 3 * bx, y, mesh->zstart));
       dcomplex k0lin = (c1[0] - c0[0]) / metric->dx(x - bx, y); // for kz=0 solution
 
       // Calculate Delp2 on point MXG+1 (and put into c1)
-      for (int jz = 0; jz <= ncz / 2; jz++) {
+      for (int jz = 0; jz < c0.nmodes(); jz++) {
         dcomplex la, lb, lc;
         laplace_tridag_coefs(x - 2 * bx, y, jz, la, lb, lc);
         if (bx < 0) { // Inner X
@@ -3149,15 +3147,14 @@ void BoundaryNeumann::apply([[maybe_unused]] Field2D& f, [[maybe_unused]] BoutRe
         // kz != 0 solution
         BoutReal coef = -1.0 * sqrt(metric->g33(x - bx, y) / metric->g11(x - bx, y))
                         * metric->dx(x - bx, y);
-        for (int jz = 1; jz <= ncz / 2; jz++) {
+        for (int jz = 1; jz < c0.nmodes(); jz++) {
           BoutReal kwave =
               jz * 2.0 * PI / getUniform(metric->zlength()); // wavenumber in [rad^-1]
           c0[jz] *= exp(coef * kwave);                       // The decaying solution only
           // Add the particular solution
           c2[jz] = c0[jz] - c1[jz] / (metric->g33(x - bx, y) * kwave * kwave);
         }
-        // Reverse FFT
-        irfft(c2.begin(), ncz, f(x, y));
+        c2.reverse(f(x, y, mesh->zstart));
 
         bndry->nextX();
         x = bndry->x;

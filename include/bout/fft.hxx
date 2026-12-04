@@ -28,12 +28,14 @@
 #ifndef BOUT_FFT_H
 #define BOUT_FFT_H
 
+#include "bout/bout_types.hxx"
 #include "bout/build_defines.hxx"
 
 #include <bout/array.hxx>
 #include <bout/bout_enum_class.hxx>
 #include <bout/dcomplex.hxx>
 
+#include <iterator>
 #include <string_view>
 
 class Mesh;
@@ -90,7 +92,7 @@ void DST(const BoutReal* in, int length, dcomplex* out);
  *
  * \p in and \p out arrays must both be of the same \p length
  */
-void DST_rev(dcomplex* in, int length, BoutReal* out);
+void DST_rev(const dcomplex* in, int length, BoutReal* out);
 
 /// Should the FFT functions find and use an optimised plan?
 void fft_init(bool fft_measure);
@@ -126,25 +128,70 @@ void assertZSerial(const Mesh& mesh, std::string_view name);
 inline void assertZSerial([[maybe_unused]] const Mesh& mesh,
                           [[maybe_unused]] std::string_view name) {}
 #endif
+
+/// Wrapper to do our most common FFTs of a single row in Z
+class SinglePlanZ {
+  /// Number of real-space Z points
+  int ncz{0};
+  /// Number frequency-space Z points
+  int nmodes_{0};
+  /// The FFT'd data
+  Array<dcomplex> data;
+
+public:
+  SinglePlanZ(const Mesh& mesh);
+
+  // These are only required for ShiftedMetric which needs to construct a
+  // `Matrix` of plans, which needs to initialise the plan, but we can't pass
+  // the element's ctor arguments into the `Matrix` ctor.
+  // FIXME: remove when `Matrix` has element-arg ctor
+  SinglePlanZ() = default;
+  SinglePlanZ(const SinglePlanZ&) = default;
+  SinglePlanZ(SinglePlanZ&&) = default;
+  SinglePlanZ& operator=(const SinglePlanZ&) = default;
+  SinglePlanZ& operator=(SinglePlanZ&&) = default;
+  ~SinglePlanZ() = default;
+  /// Ensure we're not sharing data with anything else. See note above
+  void ensureUnique() { data.ensureUnique(); }
+
+  /// Forward FFT
+  ///
+  /// \p in should start at the first interior Z point, `Mesh::zstart`
+  void forward(const BoutReal& in) { rfft(&in, ncz, std::begin(data)); }
+  /// Reverse FFT
+  ///
+  /// \p out should start at the first interior Z point, `Mesh::zstart`
+  void reverse(BoutReal& out) const { irfft(std::begin(data), ncz, &out); }
+
+  /// Number of Z modes
+  int nmodes() const { return nmodes_; }
+
+  dcomplex& operator[](int jz) { return data[jz]; }
+  const dcomplex& operator[](int jz) const { return data[jz]; }
+
+  friend void swap(SinglePlanZ& lhs, SinglePlanZ& rhs) noexcept {
+    swap(lhs.data, rhs.data);
+  }
+};
 } // namespace fft
 } // namespace bout
 
 // Legacy non-namespaced versions
 
 inline void rfft(const BoutReal* in, int length, dcomplex* out) {
-  return bout::fft::rfft(in, length, out);
+  bout::fft::rfft(in, length, out);
 }
 
 inline void irfft(const dcomplex* in, int length, BoutReal* out) {
-  return bout::fft::irfft(in, length, out);
+  bout::fft::irfft(in, length, out);
 }
 
 inline void DST(const BoutReal* in, int length, dcomplex* out) {
-  return bout::fft::DST(in, length, out);
+  bout::fft::DST(in, length, out);
 }
 
 inline void DST_rev(dcomplex* in, int length, BoutReal* out) {
-  return bout::fft::DST_rev(in, length, out);
+  bout::fft::DST_rev(in, length, out);
 }
 
 #endif // BOUT_FFT_H
