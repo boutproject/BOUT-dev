@@ -87,7 +87,7 @@ FieldPerp LaplaceSerialTri::solve(const FieldPerp& b, const FieldPerp& x0) {
   int jy = b.getIndex();
 
   const int ncz = localmesh->GlobalNzNoBoundaries; // No of z pnts
-  const int ncx = localmesh->LocalNx; // No of x pnts
+  const int ncx = localmesh->LocalNx;              // No of x pnts
 
   BoutReal kwaveFactor = 2.0 * PI / getUniform(coords->zlength());
 
