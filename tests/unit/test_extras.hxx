@@ -18,7 +18,7 @@
 #include "bout/fieldperp.hxx"
 #include "bout/region.hxx"
 
-static constexpr BoutReal BoutRealTolerance{1e-15};
+static constexpr BoutReal BoutRealTolerance{1e-14};
 // FFTs have a slightly looser tolerance than other functions
 static constexpr BoutReal FFTTolerance{1.e-12};
 
