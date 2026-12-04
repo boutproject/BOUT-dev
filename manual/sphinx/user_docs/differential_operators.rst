@@ -595,6 +595,34 @@ diagnostic in energy or flux budgets. For FCI fields this diagnostic is
 currently returned as zero. The flag ``dissipative`` activates a local
 Rusanov-flux if used in Fci.
 
+For standard-frame fields with ``ShiftedMetric``, more than one Z point, and
+two-dimensional metrics, the reconstruction is evaluated in each cell's own
+Z frame. Neighbour rows and outgoing fluxes are moved with relative FFT shifts;
+the result is assembled directly in the standard frame. Shifted density
+neighbours are bounded by their source row's extrema, and nonnegative inflows
+are clipped and rescaled while preserving their Z sum. With a TVD reconstruction
+such as ``MC``, ``MinMod`` or ``Upwind``, an empty cell has no particle outflow
+through interior faces and cannot acquire a negative density tendency from
+those faces. Particle conservation holds to round-off, including processor
+boundaries with communicated guard data. Two Y guard cells are required.
+
+Physical boundary fluxes retain their existing formulas. With nonnegative
+guard density and wave speed, ``fixflux=false`` cannot drain an empty boundary
+cell. With ``fixflux=true``, an outward midpoint flux can drain an empty cell
+if its guard density is positive; positivity therefore also depends on the
+boundary condition.
+
+Each ``flow_ylow(x,y,:)`` is stored in row ``y``'s Z frame, including the upper
+face stored at ``yend+1``. Flux balances between rows hold after summing over Z.
+To combine faces pointwise, first express them in a common frame with the
+parallel transform. For even Z sizes, a fractional relative shift multiplies
+the Nyquist coefficient by its real cosine phase. Results depend only on
+relative shifts, so a constant offset in ``zShift`` has no effect.
+
+Other parallel transforms, already-aligned inputs and three-dimensional
+metrics retain the aligned-frame path. The positivity guarantee above applies
+to the standard-frame ``ShiftedMetric`` path.
+
 
 Parallel momentum flux ``Div_par_fvv``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -612,6 +640,14 @@ for the parallel momentum equation:
 This is provided separately rather than forming :math:`fv` first, so that the
 reconstructed values of :math:`f` and :math:`v` remain consistent with the
 other finite-volume advection operators.
+
+In the standard-frame ``ShiftedMetric`` path, momentum is transferred with the
+same particle inflow as ``Div_par_mod`` when both operators receive the same
+``f``, ``v`` and wave speed. The carried velocity is bounded by the source
+row's reconstructed face velocities, then corrected in proportion to particle
+inflow to conserve the momentum row sum. This correction can extend the
+velocity range slightly. Zero particle inflow carries zero momentum, and
+momentum is conserved to round-off across interior faces.
 
 
 Parallel momentum-flux heating ``Div_par_fvv_heating``
@@ -636,6 +672,32 @@ area factor. For FCI fields this diagnostic is currently returned as zero.
 
 As with the other finite-volume parallel operators, ``fixflux=true`` adjusts
 boundary fluxes to remain consistent with the imposed boundary values.
+
+For the standard-frame ``ShiftedMetric`` path, heating is deposited in the
+donor cell using the local kinetic-energy difference and a row correction
+distributed in proportion to particle outflow. Empty outflow rows have zero
+heating. There is no back-shift of the heating field. With nonnegative density,
+total kinetic plus thermal energy is conserved to round-off when all three
+operators use the same ``f``, ``v`` and wave speed, density advection uses
+``Div_par_mod(..., fixflux=true)``, and momentum advection and heating share
+the same ``fixflux`` value. Heating assumes the midpoint particle flux at
+physical boundaries; using ``fixflux=false`` for density falls outside this
+energy contract. Using different density floors in the three operators also
+changes their fluxes and prevents exact cancellation.
+
+Uniform velocity produces zero heating from interior faces for both Z parities,
+including when inflow clipping is active. Physical boundaries can require
+heating even with uniform velocity if momentum uses ``fixflux=false``, because
+its reconstructed momentum flux differs from the midpoint particle flux.
+The kinetic-energy diagnostic uses the same per-row frame convention as
+``Div_par_mod``.
+
+The relative-shift implementation shares forward FFTs across neighbour
+offsets. Per call, ``Div_par_mod`` performs about 13 Z FFTs instead of 10,
+``Div_par_fvv`` 17 instead of 8, and heating 17 instead of 10, with two more
+for an upper physical boundary. Two particle-advection calls plus momentum and
+heating therefore use about 60 FFTs instead of 38. Actual RHS cost also depends
+on mesh size and the other operators in the model.
 
 
 Perpendicular finite-volume operators

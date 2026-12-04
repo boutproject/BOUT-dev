@@ -160,6 +160,12 @@ Field3D Div_Perp_Lap(const Field3D& a, const Field3D& f, CELL_LOC outloc = CELL_
 /// @param[out] flow_ylow    Flow at the lower Y cell boundary
 ///                          Already includes area factor * flux
 ///                          For FCI fields this diagnostic is currently set to zero.
+/// With standard-frame ShiftedMetric fields and 2D metrics, use own-frame
+/// reconstruction and conservative relative transfers. MC, MinMod and Upwind
+/// preserve positivity at interior faces for nonnegative f. Fixed physical
+/// boundary fluxes can still drain empty cells, depending on guard values.
+/// Requires two Y guard cells. flow_ylow(y) is stored in row y's Z frame;
+/// compare flux balances between rows after summing over Z.
 template <typename CellEdges = MC>
 Field3D Div_par_mod(const Field3D& f_in, const Field3D& v_in,
                     const Field3D& wave_speed_in, Field3D& flow_ylow, bool fixflux = true,
@@ -171,12 +177,21 @@ Field3D Div_par_mod(const Field3D& f_in, const Field3D& v_in,
 /// This operator is used rather than Div(f fv) so that the values of
 /// f and v are consistent with other advection equations: The product
 /// fv is not interpolated to cell boundaries.
+/// In the standard-frame ShiftedMetric/2D-metric path, momentum is transferred
+/// with particles and conserved to round-off. To match Div_par_mod's particle
+/// inflow, pass the same f, v and wave speed to both operators.
 template <typename CellEdges = MC>
 Field3D Div_par_fvv(const Field3D& f_in, const Field3D& v_in,
                     const Field3D& wave_speed_in, bool fixflux = true);
 
 /// Calculates viscous heating due to numerical momentum fluxes
 /// and flow of kinetic energy (in flow_ylow)
+/// The ShiftedMetric/2D-metric path conserves kinetic plus thermal energy for
+/// nonnegative f when density uses Div_par_mod(..., fixflux=true), momentum
+/// and heating share fixflux, and all inputs agree. Empty outflow rows have
+/// zero heating. Uniform velocity gives zero interior heating; reconstructed
+/// physical momentum boundary fluxes can require compensating heating.
+/// flow_ylow(y) is in row y's frame, including the upper face at yend+1.
 template <typename CellEdges = MC>
 Field3D Div_par_fvv_heating(const Field3D& f_in, const Field3D& v_in,
                             const Field3D& wave_speed_in, Field3D& flow_ylow,

@@ -16,6 +16,7 @@
 #include "bout/globals.hxx"
 #include "bout/mesh.hxx"
 #include "bout/output_bout_types.hxx" // NOLINT(unused-includes, misc-include-cleaner)
+#include "bout/paralleltransform.hxx"
 #include "bout/region.hxx"
 #include "bout/utils.hxx"
 #include "bout/vector2d.hxx"
@@ -23,6 +24,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <vector>
 
 namespace FV {
 /*!
@@ -679,26 +682,6 @@ Field3D Div_f_v(const Field3D& n_in, const Vector3D& v, bool bndry_flux) {
   return result + fromFieldAligned(yresult, "RGN_NOBNDRY");
 }
 
-/// Finite volume parallel divergence
-///
-/// NOTE: Modified version, applies limiter to velocity and field
-///       Performs better (smaller overshoots) than Div_par
-///
-/// Preserves the sum of f*J*dx*dy*dz over the domain
-///
-/// @param[in] f_in   The field being advected.
-///                   This will be reconstructed at cell faces
-///                   using the given CellEdges method
-/// @param[in] v_in   The advection velocity.
-///                   This will be interpolated to cell boundaries
-///                   using linear interpolation
-/// @param[in] wave_speed_in  Local maximum speed of all waves in the system at each
-//                            point in space
-/// @param[in] fixflux     Fix the flux at the boundary to be the value at the
-///                        midpoint (for boundary conditions)
-///
-/// @param[out] flow_ylow    Flow at the lower Y cell boundary
-///                          Already includes area factor * flux
 namespace detail {
 
 // Stencils in a frame where Y neighbours are index offsets. Keep per-Z metrics.
@@ -1179,8 +1162,434 @@ Field3D Div_par_fvv_heating_via_aligned(const Field3D& f_in, const Field3D& v_in
   return fromFieldAligned(result, "RGN_NOBNDRY");
 }
 
+#if not(BOUT_USE_METRIC_3D)
+
+inline bool useShiftedFrames(const Field3D& f, const Field3D& v, const Field3D& ws) {
+  return f.getDirectionY() == YDirectionType::Standard
+         && v.getDirectionY() == YDirectionType::Standard
+         && ws.getDirectionY() == YDirectionType::Standard && f.getMesh()->LocalNz > 1
+         && dynamic_cast<const ShiftedMetric*>(
+                &f.getCoordinates()->getParallelTransform())
+                != nullptr;
+}
+
+inline std::vector<Field3D> transferFromRows(const Field3D& f,
+                                             const std::vector<int>& offsets) {
+  return dynamic_cast<const ShiftedMetric&>(f.getCoordinates()->getParallelTransform())
+      .shiftRowsToNeighbourFrames(f, offsets);
+}
+
+struct ShiftedNeighbours {
+  Field3D f_up, f_dn, v_up, v_dn, ws_up, ws_dn;
+  Matrix<BoutReal> f_min, f_max;
+};
+
+inline ShiftedNeighbours shiftedNeighbours(const Field3D& f, const Field3D& v,
+                                           const Field3D& ws) {
+  const auto* mesh = f.getMesh();
+  ASSERT1(mesh->ystart >= 2 && mesh->LocalNy - mesh->yend - 1 >= 2);
+  auto fn = transferFromRows(f, {1, -1});
+  auto vn = transferFromRows(v, {1, -1});
+  auto wn = transferFromRows(ws, {1, -1});
+  ShiftedNeighbours n{std::move(fn[0]),
+                      std::move(fn[1]),
+                      std::move(vn[0]),
+                      std::move(vn[1]),
+                      std::move(wn[0]),
+                      std::move(wn[1]),
+                      Matrix<BoutReal>(mesh->LocalNx, mesh->LocalNy),
+                      Matrix<BoutReal>(mesh->LocalNx, mesh->LocalNy)};
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    for (int y = 0; y < mesh->LocalNy; ++y) {
+      BoutReal lo = f(x, y, 0), hi = lo;
+      for (int z = 1; z < mesh->LocalNz; ++z) {
+        lo = std::min(lo, f(x, y, z));
+        hi = std::max(hi, f(x, y, z));
+      }
+      n.f_min(x, y) = lo;
+      n.f_max(x, y) = hi;
+    }
+  }
+  return n;
+}
+
+struct OwnFrameCell {
+  Stencil1D s, sv;
+  BoutReal amax_up, amax_dn;
+};
+
+template <typename CellEdges>
+OwnFrameCell ownFrameCell(CellEdges& limiter, const Field3D& f, const Field3D& v,
+                          const Field3D& ws, const ShiftedNeighbours& n, int x, int y,
+                          int z) {
+  OwnFrameCell c;
+  // Exact centre values and bounded neighbours preserve a nonnegative local minimum.
+  c.s = {.c = f(x, y, z),
+         .m = std::clamp(n.f_dn(x, y, z), n.f_min(x, y - 1), n.f_max(x, y - 1)),
+         .p = std::clamp(n.f_up(x, y, z), n.f_min(x, y + 1), n.f_max(x, y + 1))};
+  c.sv = {.c = v(x, y, z), .m = n.v_dn(x, y, z), .p = n.v_up(x, y, z)};
+  limiter(c.s);
+  limiter(c.sv);
+  c.amax_up = BOUTMAX(ws(x, y, z), n.ws_up(x, y, z), std::abs(c.sv.c), std::abs(c.sv.p));
+  c.amax_dn = BOUTMAX(ws(x, y, z), n.ws_dn(x, y, z), std::abs(c.sv.c), std::abs(c.sv.m));
+  return c;
+}
+
+/// Conserve a nonnegative particle row and keep momentum with those particles.
+/// Signed source rows retain the plain shift. The velocity clamp applies even
+/// when the particle interpolation has no negative values.
+inline void clipRescaleRow(Field3D& part, const Field3D& src, int x, int y, int sy,
+                           Field3D* mom = nullptr, const Field3D* src_mom = nullptr) {
+  ASSERT2((mom == nullptr) == (src_mom == nullptr));
+  const int nz = src.getMesh()->LocalNz;
+  BoutReal source_sum = 0.0, clipped_sum = 0.0, momentum_sum = 0.0;
+  BoutReal u_min = std::numeric_limits<BoutReal>::max();
+  BoutReal u_max = std::numeric_limits<BoutReal>::lowest();
+  bool clipped = false;
+  for (int z = 0; z < nz; ++z) {
+    const BoutReal p = src(x, sy, z);
+    if (p < 0.0) {
+      return;
+    }
+    source_sum += p;
+    clipped_sum += std::max(part(x, y, z), 0.0);
+    clipped |= part(x, y, z) < 0.0;
+    if (mom != nullptr && p > 0.0) {
+      const BoutReal u = (*src_mom)(x, sy, z) / p;
+      u_min = std::min(u_min, u);
+      u_max = std::max(u_max, u);
+      momentum_sum += (*src_mom)(x, sy, z);
+    }
+  }
+  if (source_sum == 0.0) {
+    for (int z = 0; z < nz; ++z) {
+      part(x, y, z) = 0.0;
+      if (mom != nullptr) {
+        (*mom)(x, y, z) = 0.0;
+      }
+    }
+    return;
+  }
+  const BoutReal scale = clipped ? source_sum / clipped_sum : 1.0;
+  BoutReal received_sum = 0.0, received_momentum = 0.0;
+  for (int z = 0; z < nz; ++z) {
+    const BoutReal raw_p = part(x, y, z);
+    part(x, y, z) = std::max(raw_p, 0.0) * scale;
+    received_sum += part(x, y, z);
+    if (mom != nullptr) {
+      const BoutReal u =
+          raw_p > 0.0 ? std::clamp((*mom)(x, y, z) / raw_p, u_min, u_max) : 0.0;
+      (*mom)(x, y, z) = part(x, y, z) * u;
+      received_momentum += (*mom)(x, y, z);
+    }
+  }
+  if (mom != nullptr) {
+    const BoutReal correction = (momentum_sum - received_momentum) / received_sum;
+    for (int z = 0; z < nz; ++z) {
+      (*mom)(x, y, z) += correction * part(x, y, z);
+    }
+  }
+}
+
+inline void clipTransferredRows(const Mesh* mesh, Field3D& below, const Field3D& up,
+                                Field3D& above, const Field3D& dn,
+                                Field3D* mom_below = nullptr,
+                                const Field3D* mom_up = nullptr,
+                                Field3D* mom_above = nullptr,
+                                const Field3D* mom_dn = nullptr) {
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    const bool periodic = mesh->periodicY(x);
+    const int lo = !mesh->firstY(x) || periodic ? mesh->ystart - 1 : mesh->ystart;
+    const int hi = !mesh->lastY(x) || periodic ? mesh->yend + 1 : mesh->yend;
+    for (int y = mesh->ystart; y <= hi; ++y) {
+      clipRescaleRow(below, up, x, y, y - 1, mom_below, mom_up);
+    }
+    for (int y = lo; y <= mesh->yend; ++y) {
+      clipRescaleRow(above, dn, x, y, y + 1, mom_above, mom_dn);
+    }
+  }
+}
+
+template <typename CellEdges>
+Field3D Div_par_mod_shifted(const Field3D& f, const Field3D& v, const Field3D& ws,
+                            Field3D& flow_ylow, bool fixflux) {
+  const auto* mesh = f.getMesh();
+  const auto* coord = f.getCoordinates();
+  const auto neighbours = shiftedNeighbours(f, v, ws);
+  CellEdges limiter;
+  Field3D up{zeroFrom(f)}, dn{zeroFrom(f)};
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    const bool periodic = mesh->periodicY(x);
+    const int lo = !mesh->firstY(x) || periodic ? mesh->ystart - 1 : mesh->ystart;
+    const int hi = !mesh->lastY(x) || periodic ? mesh->yend + 1 : mesh->yend;
+    for (int y = lo; y <= hi; ++y) {
+      for (int z = 0; z < mesh->LocalNz; ++z) {
+        const auto c = ownFrameCell(limiter, f, v, ws, neighbours, x, y, z);
+        BoutReal fu = c.s.R * 0.5 * (c.sv.R + c.amax_up);
+        BoutReal fd = c.s.L * 0.5 * (c.amax_dn - c.sv.L);
+        if (!periodic && mesh->lastY(x) && y == mesh->yend) {
+          const BoutReal mid = 0.5 * (c.s.c + c.s.p);
+          const BoutReal vel = 0.5 * (c.sv.c + c.sv.p);
+          fu = fixflux ? mid * vel : c.s.R * vel + ws(x, y, z) * (c.s.R - mid);
+        }
+        if (!periodic && mesh->firstY(x) && y == mesh->ystart) {
+          const BoutReal mid = 0.5 * (c.s.c + c.s.m);
+          const BoutReal vel = 0.5 * (c.sv.c + c.sv.m);
+          fd = -(fixflux ? mid * vel : c.s.L * vel - ws(x, y, z) * (c.s.L - mid));
+        }
+        up(x, y, z) = fu * coord->cell_area_yhigh()(x, y);
+        dn(x, y, z) = fd * coord->cell_area_ylow()(x, y);
+      }
+    }
+  }
+  auto below = std::move(transferFromRows(up, {-1})[0]);
+  auto above = std::move(transferFromRows(dn, {1})[0]);
+  clipTransferredRows(mesh, below, up, above, dn);
+  Field3D result{zeroFrom(f)};
+  flow_ylow = zeroFrom(f);
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    for (int y = mesh->ystart; y <= mesh->yend; ++y) {
+      for (int z = 0; z < mesh->LocalNz; ++z) {
+        result(x, y, z) = (up(x, y, z) + dn(x, y, z) - below(x, y, z) - above(x, y, z))
+                          / coord->cell_volume()(x, y);
+      }
+    }
+    for (int y = mesh->ystart; y <= mesh->yend + 1; ++y) {
+      for (int z = 0; z < mesh->LocalNz; ++z) {
+        flow_ylow(x, y, z) = below(x, y, z) - dn(x, y, z);
+      }
+    }
+  }
+  return result;
+}
+
+struct OwnFrameOutflows {
+  Field3D part_up, part_dn, mom_up, mom_dn;
+};
+
+template <typename CellEdges>
+OwnFrameOutflows ownFrameOutflows(const Field3D& f, const Field3D& v, const Field3D& ws,
+                                  const ShiftedNeighbours& neighbours) {
+  const auto* mesh = f.getMesh();
+  const auto* coord = f.getCoordinates();
+  CellEdges limiter;
+  OwnFrameOutflows out{zeroFrom(f), zeroFrom(f), zeroFrom(f), zeroFrom(f)};
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    const bool periodic = mesh->periodicY(x);
+    const int lo = !mesh->firstY(x) || periodic ? mesh->ystart - 1 : mesh->ystart;
+    const int hi = !mesh->lastY(x) || periodic ? mesh->yend + 1 : mesh->yend;
+    for (int y = lo; y <= hi; ++y) {
+      for (int z = 0; z < mesh->LocalNz; ++z) {
+        const auto c = ownFrameCell(limiter, f, v, ws, neighbours, x, y, z);
+        if (periodic || !mesh->lastY(x) || y != mesh->yend) {
+          out.part_up(x, y, z) =
+              c.s.R * 0.5 * (c.sv.R + c.amax_up) * coord->cell_area_yhigh()(x, y);
+          out.mom_up(x, y, z) = out.part_up(x, y, z) * c.sv.R;
+        }
+        if (periodic || !mesh->firstY(x) || y != mesh->ystart) {
+          out.part_dn(x, y, z) =
+              c.s.L * 0.5 * (c.amax_dn - c.sv.L) * coord->cell_area_ylow()(x, y);
+          out.mom_dn(x, y, z) = out.part_dn(x, y, z) * c.sv.L;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+struct TransferredInflows {
+  Field3D part_below, part_above, mom_below, mom_above;
+};
+
+inline TransferredInflows transferOutflows(const Mesh* mesh,
+                                           const OwnFrameOutflows& out) {
+  TransferredInflows in{std::move(transferFromRows(out.part_up, {-1})[0]),
+                        std::move(transferFromRows(out.part_dn, {1})[0]),
+                        std::move(transferFromRows(out.mom_up, {-1})[0]),
+                        std::move(transferFromRows(out.mom_dn, {1})[0])};
+  clipTransferredRows(mesh, in.part_below, out.part_up, in.part_above, out.part_dn,
+                      &in.mom_below, &out.mom_up, &in.mom_above, &out.mom_dn);
+  return in;
+}
+
+struct BoundaryFluxes {
+  BoutReal momentum, heating, kinetic;
+};
+
+inline BoundaryFluxes boundaryFluxes(const OwnFrameCell& c, BoutReal ws, bool fixflux,
+                                     int offset) {
+  const BoutReal mid = 0.5 * (c.s.c + (offset == 1 ? c.s.p : c.s.m));
+  const BoutReal vel = 0.5 * (c.sv.c + (offset == 1 ? c.sv.p : c.sv.m));
+  const BoutReal edge = offset == 1 ? c.s.R : c.s.L;
+  const BoutReal u = offset == 1 ? c.sv.R : c.sv.L;
+  const BoutReal a =
+      BOUTMAX(ws, std::abs(c.sv.c), std::abs(offset == 1 ? c.sv.p : c.sv.m));
+  const BoutReal momentum =
+      fixflux ? mid * vel * vel : edge * u * u + offset * a * mid * (u - vel);
+  // Density fixes its physical boundary flux to the midpoint n*v.
+  const BoutReal kinetic = 0.5 * mid * vel * vel * vel;
+  const BoutReal actual = c.sv.c * momentum - 0.5 * c.sv.c * c.sv.c * mid * vel;
+  return {momentum, actual - kinetic, kinetic};
+}
+
+template <typename CellEdges>
+Field3D Div_par_fvv_shifted(const Field3D& f, const Field3D& v, const Field3D& ws,
+                            bool fixflux) {
+  const auto* mesh = f.getMesh();
+  const auto* coord = f.getCoordinates();
+  const auto neighbours = shiftedNeighbours(f, v, ws);
+  const auto out = ownFrameOutflows<CellEdges>(f, v, ws, neighbours);
+  const auto in = transferOutflows(mesh, out);
+  Field3D result{zeroFrom(f)};
+  CellEdges limiter;
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    for (int y = mesh->ystart; y <= mesh->yend; ++y) {
+      for (int z = 0; z < mesh->LocalNz; ++z) {
+        BoutReal flux = out.mom_up(x, y, z) + out.mom_dn(x, y, z) - in.mom_below(x, y, z)
+                        - in.mom_above(x, y, z);
+        if (!mesh->periodicY(x)) {
+          for (int o : {1, -1}) {
+            if ((o == 1 && mesh->lastY(x) && y == mesh->yend)
+                || (o == -1 && mesh->firstY(x) && y == mesh->ystart)) {
+              const auto c = ownFrameCell(limiter, f, v, ws, neighbours, x, y, z);
+              const auto boundary = boundaryFluxes(c, ws(x, y, z), fixflux, o);
+              const BoutReal area =
+                  o == 1 ? coord->cell_area_yhigh()(x, y) : coord->cell_area_ylow()(x, y);
+              flux += o * boundary.momentum * area;
+            }
+          }
+        }
+        result(x, y, z) = flux / coord->cell_volume()(x, y);
+      }
+    }
+  }
+  return result;
+}
+
+/// Correct the donor's local heating by the mismatch in received row KE.
+/// Absolute outflow weights also keep signed rows well-defined at zero net flow.
+inline Field3D donorHeating(const Field3D& part, const Field3D& mom, const Field3D& v,
+                            const Field3D& receiver_v, const Field3D& kinetic_in,
+                            int offset) {
+  const auto* mesh = part.getMesh();
+  Field3D heat{zeroFrom(part)};
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    const int hi = offset == -1 && (!mesh->lastY(x) || mesh->periodicY(x))
+                       ? mesh->yend + 1
+                       : mesh->yend;
+    for (int y = mesh->ystart; y <= hi; ++y) {
+      BoutReal weight = 0.0, correction = 0.0;
+      for (int z = 0; z < mesh->LocalNz; ++z) {
+        const BoutReal p = part(x, y, z), m = mom(x, y, z);
+        const BoutReal vd = v(x, y, z), vr = receiver_v(x, y, z);
+        const BoutReal kd = vr * m - 0.5 * vr * vr * p;
+        heat(x, y, z) = vd * m - 0.5 * vd * vd * p - kd;
+        correction += kd - kinetic_in(x, y + offset, z);
+        weight += std::abs(p);
+      }
+      // Empty rows have no transfer or heating; avoid 0/0.
+      if (weight > 0.0) {
+        for (int z = 0; z < mesh->LocalNz; ++z) {
+          heat(x, y, z) += correction * (std::abs(part(x, y, z)) / weight);
+        }
+      }
+    }
+  }
+  return heat;
+}
+
+template <typename CellEdges>
+Field3D Div_par_fvv_heating_shifted(const Field3D& f, const Field3D& v, const Field3D& ws,
+                                    Field3D& flow_ylow, bool fixflux) {
+  const auto* mesh = f.getMesh();
+  const auto* coord = f.getCoordinates();
+  const auto neighbours = shiftedNeighbours(f, v, ws);
+  const auto out = ownFrameOutflows<CellEdges>(f, v, ws, neighbours);
+  const auto in = transferOutflows(mesh, out);
+  Field3D kin_below{zeroFrom(f)}, kin_above{zeroFrom(f)};
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    for (int y = 0; y < mesh->LocalNy; ++y) {
+      for (int z = 0; z < mesh->LocalNz; ++z) {
+        const BoutReal vel = v(x, y, z);
+        kin_below(x, y, z) =
+            vel * in.mom_below(x, y, z) - 0.5 * vel * vel * in.part_below(x, y, z);
+        kin_above(x, y, z) =
+            vel * in.mom_above(x, y, z) - 0.5 * vel * vel * in.part_above(x, y, z);
+      }
+    }
+  }
+  const auto heat_up =
+      donorHeating(out.part_up, out.mom_up, v, neighbours.v_up, kin_below, 1);
+  const auto heat_dn =
+      donorHeating(out.part_dn, out.mom_dn, v, neighbours.v_dn, kin_above, -1);
+  Field3D result{zeroFrom(f)}, upper_boundary{zeroFrom(f)};
+  flow_ylow = zeroFrom(f);
+  CellEdges limiter;
+  bool has_upper_boundary = false;
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    for (int y = mesh->ystart; y <= mesh->yend + 1; ++y) {
+      for (int z = 0; z < mesh->LocalNz; ++z) {
+        const BoutReal vel = v(x, y, z);
+        flow_ylow(x, y, z) =
+            kin_below(x, y, z)
+            - (vel * out.mom_dn(x, y, z) - 0.5 * vel * vel * out.part_dn(x, y, z)
+               - heat_dn(x, y, z));
+        if (y <= mesh->yend) {
+          BoutReal heat = heat_up(x, y, z) + heat_dn(x, y, z);
+          if (!mesh->periodicY(x)) {
+            for (int o : {1, -1}) {
+              if ((o == 1 && mesh->lastY(x) && y == mesh->yend)
+                  || (o == -1 && mesh->firstY(x) && y == mesh->ystart)) {
+                const auto c = ownFrameCell(limiter, f, v, ws, neighbours, x, y, z);
+                const auto boundary = boundaryFluxes(c, ws(x, y, z), fixflux, o);
+                const BoutReal area = o == 1 ? coord->cell_area_yhigh()(x, y)
+                                             : coord->cell_area_ylow()(x, y);
+                heat += o * boundary.heating * area;
+                if (o == 1) {
+                  upper_boundary(x, y, z) = boundary.kinetic * area;
+                  has_upper_boundary = true;
+                } else {
+                  flow_ylow(x, y, z) += boundary.kinetic * area;
+                }
+              }
+            }
+          }
+          result(x, y, z) = heat / coord->cell_volume()(x, y);
+        }
+      }
+    }
+  }
+  if (has_upper_boundary) {
+    const auto upper_face = transferFromRows(upper_boundary, {-1});
+    flow_ylow += upper_face[0];
+  }
+  return result;
+}
+
+#endif // not(BOUT_USE_METRIC_3D)
+
 } // namespace detail
 
+/// Finite volume parallel divergence
+///
+/// NOTE: Modified version, applies limiter to velocity and field
+///       Performs better (smaller overshoots) than Div_par
+///
+/// Preserves the sum of f*J*dx*dy*dz over the domain
+///
+/// @param[in] f_in   The field being advected.
+///                   This will be reconstructed at cell faces
+///                   using the given CellEdges method
+/// @param[in] v_in   The advection velocity.
+///                   This will be interpolated to cell boundaries
+///                   using linear interpolation
+/// @param[in] wave_speed_in  Local maximum speed of all waves in the system at each
+//                            point in space
+/// @param[in] fixflux     Fix the flux at the boundary to be the value at the
+///                        midpoint (for boundary conditions)
+///
+/// @param[out] flow_ylow    Flow at the lower Y cell boundary
+///                          Already includes area factor * flux
 template <typename CellEdges>
 Field3D Div_par_mod(const Field3D& f_in, const Field3D& v_in,
                     const Field3D& wave_speed_in, Field3D& flow_ylow, bool fixflux,
@@ -1250,6 +1659,12 @@ Field3D Div_par_mod(const Field3D& f_in, const Field3D& v_in,
 
   ASSERT2(f_in.getDirectionY() == v_in.getDirectionY());
   ASSERT2(f_in.getDirectionY() == wave_speed_in.getDirectionY());
+#if not(BOUT_USE_METRIC_3D)
+  if (detail::useShiftedFrames(f_in, v_in, wave_speed_in)) {
+    return detail::Div_par_mod_shifted<CellEdges>(f_in, v_in, wave_speed_in, flow_ylow,
+                                                  fixflux);
+  }
+#endif
   return detail::Div_par_mod_via_aligned<CellEdges>(f_in, v_in, wave_speed_in, flow_ylow,
                                                     fixflux);
 }
@@ -1330,6 +1745,11 @@ Field3D Div_par_fvv(const Field3D& f_in, const Field3D& v_in,
 
   ASSERT1(areFieldsCompatible(f_in, wave_speed_in));
 
+#if not(BOUT_USE_METRIC_3D)
+  if (detail::useShiftedFrames(f_in, v_in, wave_speed_in)) {
+    return detail::Div_par_fvv_shifted<CellEdges>(f_in, v_in, wave_speed_in, fixflux);
+  }
+#endif
   return detail::Div_par_fvv_via_aligned<CellEdges>(f_in, v_in, wave_speed_in, fixflux);
 }
 
@@ -1396,6 +1816,12 @@ Field3D Div_par_fvv_heating(const Field3D& f_in, const Field3D& v_in,
     return result;
   }
 
+#if not(BOUT_USE_METRIC_3D)
+  if (detail::useShiftedFrames(f_in, v_in, wave_speed_in)) {
+    return detail::Div_par_fvv_heating_shifted<CellEdges>(f_in, v_in, wave_speed_in,
+                                                          flow_ylow, fixflux);
+  }
+#endif
   return detail::Div_par_fvv_heating_via_aligned<CellEdges>(f_in, v_in, wave_speed_in,
                                                             flow_ylow, fixflux);
 }
