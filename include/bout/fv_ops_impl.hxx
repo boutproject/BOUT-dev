@@ -699,88 +699,15 @@ Field3D Div_f_v(const Field3D& n_in, const Vector3D& v, bool bndry_flux) {
 ///
 /// @param[out] flow_ylow    Flow at the lower Y cell boundary
 ///                          Already includes area factor * flux
+namespace detail {
+
+// Stencils in a frame where Y neighbours are index offsets. Keep per-Z metrics.
 template <typename CellEdges>
-Field3D Div_par_mod(const Field3D& f_in, const Field3D& v_in,
-                    const Field3D& wave_speed_in, Field3D& flow_ylow, bool fixflux,
-                    bool dissipative) {
-
-  Coordinates* coord = f_in.getCoordinates();
-  ASSERT1_FIELDS_COMPATIBLE(f_in, v_in);
-
-  if (f_in.isFci()) {
-    // Use mid-point (cell boundary) averages
-
-    ASSERT1(f_in.hasParallelSlices());
-    ASSERT1(v_in.hasParallelSlices());
-    ASSERT1(wave_speed_in.hasParallelSlices());
-
-    const auto& f_up = f_in.yup();
-    const auto& f_down = f_in.ydown();
-
-    const auto& v_up = v_in.yup();
-    const auto& v_down = v_in.ydown();
-
-    const auto& wave_speed_up = wave_speed_in.yup();
-    const auto& wave_speed_down = wave_speed_in.ydown();
-
-    Field3D result{emptyFrom(f_in)};
-    flow_ylow = zeroFrom(f_in);
-    const auto yboundary = coord->getYBoundary();
-    BOUT_FOR(i, f_in.getRegion("RGN_NOBNDRY")) {
-      const auto iyp = i.yp();
-      const auto iym = i.ym();
-
-      result[i] = (0.25 * (f_in[i] + f_up[iyp]) * (v_in[i] + v_up[iyp])
-                       * coord->cell_area_yhigh()[i]
-                   - 0.25 * (f_in[i] + f_down[iym]) * (v_in[i] + v_down[iym])
-                         * coord->cell_area_ylow()[i])
-                  / coord->cell_volume()[i];
-
-      if (dissipative) {
-        const BoutReal amax_up =
-            ((fixflux) && (yboundary.contains<+1>(i)))
-                ? 0.0
-                : BOUTMAX(fabs(wave_speed_in[i]), fabs(wave_speed_up[iyp]),
-                          fabs(v_up[iyp]), fabs(v_in[i]));
-
-        const BoutReal amax_down =
-            ((fixflux) && (yboundary.contains<-1>(i)))
-                ? 0.0
-                : BOUTMAX(fabs(wave_speed_in[i]), fabs(wave_speed_down[iym]),
-                          fabs(v_down[iym]), fabs(v_in[i]));
-
-        result[i] +=
-            0.5
-            * (amax_up * (f_in[i] - f_up[iyp]) * coord->cell_area_yhigh()[i]
-               + amax_down * (f_in[i] - f_down[iym]) * coord->cell_area_ylow()[i])
-            / coord->cell_volume()[i];
-      }
-    }
-    return result;
-  }
-  ASSERT1_FIELDS_COMPATIBLE(f_in, wave_speed_in);
-
-  // Throw error when not Fci
-  if (dissipative) {
-    throw BoutException("Using dissipative flag in Div_par_mod but no Fci parallel "
-                        "transform. This flag will have no impact on the simulation");
-  }
-
-  const Mesh* mesh = f_in.getMesh();
-
+Field3D Div_par_mod_indexed(const Field3D& f, const Field3D& v, const Field3D& wave_speed,
+                            Field3D& flow_ylow, bool fixflux) {
+  const Mesh* mesh = f.getMesh();
+  const Coordinates* coord = f.getCoordinates();
   CellEdges cellboundary;
-
-  ASSERT2(f_in.getDirectionY() == v_in.getDirectionY());
-  ASSERT2(f_in.getDirectionY() == wave_speed_in.getDirectionY());
-  const bool are_unaligned =
-      ((f_in.getDirectionY() == YDirectionType::Standard)
-       and (v_in.getDirectionY() == YDirectionType::Standard)
-       and (wave_speed_in.getDirectionY() == YDirectionType::Standard));
-
-  const Field3D f = are_unaligned ? toFieldAligned(f_in, "RGN_NOX") : f_in;
-  const Field3D v = are_unaligned ? toFieldAligned(v_in, "RGN_NOX") : v_in;
-  const Field3D wave_speed =
-      are_unaligned ? toFieldAligned(wave_speed_in, "RGN_NOX") : wave_speed_in;
 
   Field3D result{zeroFrom(f)};
   flow_ylow = zeroFrom(f);
@@ -904,101 +831,30 @@ Field3D Div_par_mod(const Field3D& f_in, const Field3D& v_in,
       }
     }
   }
-  if (are_unaligned) {
-    // The upper boundary face is stored at yend + 1, outside RGN_NOBNDRY.
-    flow_ylow = fromFieldAligned(flow_ylow, "RGN_NOX");
-  }
-  return are_unaligned ? fromFieldAligned(result, "RGN_NOBNDRY") : result;
+  return result;
 }
 
-/// This operator calculates Div_par(f v v)
-/// It is used primarily (only?) in the parallel momentum equation.
-///
-/// This operator is used rather than Div(f fv) so that the values of
-/// f and v are consistent with other advection equations: The product
-/// fv is not interpolated to cell boundaries.
 template <typename CellEdges>
-Field3D Div_par_fvv(const Field3D& f_in, const Field3D& v_in,
-                    const Field3D& wave_speed_in, bool fixflux) {
-  ASSERT1_FIELDS_COMPATIBLE(f_in, v_in);
-  const Mesh* mesh = f_in.getMesh();
-  const Coordinates* coord = f_in.getCoordinates();
-  CellEdges cellboundary;
-
-  if (f_in.isFci()) {
-    // FCI version, using yup/down fields
-    ASSERT1(f_in.hasParallelSlices());
-    ASSERT1(v_in.hasParallelSlices());
-    ASSERT1(wave_speed_in.hasParallelSlices());
-
-    const auto& B = coord->Bxy();
-    const auto& B_up = coord->Bxy().yup();
-    const auto& B_down = coord->Bxy().ydown();
-
-    const auto& f_up = f_in.yup();
-    const auto& f_down = f_in.ydown();
-
-    const auto& v_up = v_in.yup();
-    const auto& v_down = v_in.ydown();
-
-    const auto& wave_speed_up = wave_speed_in.yup();
-    const auto& wave_speed_down = wave_speed_in.ydown();
-
-    const auto& g_22 = coord->g_22();
-    const auto& dy = coord->dy();
-
-    const auto yboundary = coord->getYBoundary();
-
-    Field3D result{emptyFrom(f_in)};
-    BOUT_FOR(i, f_in.getRegion("RGN_NOBNDRY")) {
-      const auto iyp = i.yp();
-      const auto iym = i.ym();
-
-      // Maximum local wave speed
-
-      const BoutReal amax_up =
-          ((fixflux) && (yboundary.contains<+1>(i)))
-              ? 0.0
-              : BOUTMAX(fabs(wave_speed_in[i]), fabs(wave_speed_up[iyp]), fabs(v_up[iyp]),
-                        fabs(v_in[i]));
-
-      const BoutReal amax_down =
-          ((fixflux) && (yboundary.contains<-1>(i)))
-              ? 0.0
-              : BOUTMAX(fabs(wave_speed_in[i]), fabs(wave_speed_down[iym]),
-                        fabs(v_down[iym]), fabs(v_in[i]));
-
-      result[i] =
-          B[i]
-          * ((f_up[iyp] * v_up[iyp] * v_up[iyp] / B_up[iyp])
-             - (f_down[iym] * v_down[iym] * v_down[iym] / B_down[iym])
-             // Penalty terms. This implementation is very dissipative.
-             // Note: This version adds a viscosity that damps gradients of velocity
-             + amax_up * (f_in[i] + f_up[iyp]) * (v_in[i] - v_up[iyp])
-                   / (B[i] + B_up[iyp])
-             + amax_down * (f_in[i] + f_down[iym]) * (v_in[i] - v_down[iym])
-                   / (B[i] + B_down[iym]))
-          / (2 * dy[i] * sqrt(g_22[i]));
-
-#if CHECK > 0
-      if (!std::isfinite(result[i])) {
-        throw BoutException("Non-finite value in Div_par_fvv at {}\n"
-                            "fup {} vup {} fdown {} vdown {} amax_up {} amax_down {}\n",
-                            "B {} Bup {} Bdown {} dy {} sqrt(g_22} {}", i, f_up[iyp],
-                            v_up[iyp], f_down[iym], v_down[iym], amax_up, amax_down, B[i],
-                            B_up[iyp], B_down[iym], dy[i], sqrt(g_22[i]));
-      }
-#endif
-    }
-    return result;
+Field3D Div_par_mod_via_aligned(const Field3D& f_in, const Field3D& v_in,
+                                const Field3D& wave_speed_in, Field3D& flow_ylow,
+                                bool fixflux) {
+  const bool unaligned = f_in.getDirectionY() == YDirectionType::Standard;
+  const Field3D f = unaligned ? toFieldAligned(f_in, "RGN_NOX") : f_in;
+  const Field3D v = unaligned ? toFieldAligned(v_in, "RGN_NOX") : v_in;
+  const Field3D ws = unaligned ? toFieldAligned(wave_speed_in, "RGN_NOX") : wave_speed_in;
+  const Field3D result = Div_par_mod_indexed<CellEdges>(f, v, ws, flow_ylow, fixflux);
+  if (unaligned) {
+    flow_ylow = fromFieldAligned(flow_ylow, "RGN_NOX");
   }
+  return unaligned ? fromFieldAligned(result, "RGN_NOBNDRY") : result;
+}
 
-  ASSERT1(areFieldsCompatible(f_in, wave_speed_in));
-
-  /// Ensure that f, v and wave_speed are field aligned
-  Field3D f = toFieldAligned(f_in, "RGN_NOX");
-  Field3D v = toFieldAligned(v_in, "RGN_NOX");
-  Field3D wave_speed = toFieldAligned(wave_speed_in, "RGN_NOX");
+template <typename CellEdges>
+Field3D Div_par_fvv_indexed(const Field3D& f, const Field3D& v, const Field3D& wave_speed,
+                            bool fixflux) {
+  const Mesh* mesh = f.getMesh();
+  const Coordinates* coord = f.getCoordinates();
+  CellEdges cellboundary;
 
   Field3D result{zeroFrom(f)};
 
@@ -1107,83 +963,27 @@ Field3D Div_par_fvv(const Field3D& f_in, const Field3D& v_in,
       }
     }
   }
+  return result;
+}
+
+template <typename CellEdges>
+Field3D Div_par_fvv_via_aligned(const Field3D& f_in, const Field3D& v_in,
+                                const Field3D& wave_speed_in, bool fixflux) {
+  const Field3D f = toFieldAligned(f_in, "RGN_NOX");
+  const Field3D v = toFieldAligned(v_in, "RGN_NOX");
+  const Field3D ws = toFieldAligned(wave_speed_in, "RGN_NOX");
+  const Field3D result = Div_par_fvv_indexed<CellEdges>(f, v, ws, fixflux);
   return fromFieldAligned(result, "RGN_NOBNDRY");
 }
 
-// Calculates viscous heating due to numerical momentum fluxes
-// and flow of kinetic energy (in flow_ylow)
 template <typename CellEdges>
-Field3D Div_par_fvv_heating(const Field3D& f_in, const Field3D& v_in,
-                            const Field3D& wave_speed_in, Field3D& flow_ylow,
-                            bool fixflux) {
-
-  ASSERT1(areFieldsCompatible(f_in, v_in));
-  ASSERT1(areFieldsCompatible(f_in, wave_speed_in));
-
-  const Mesh* mesh = f_in.getMesh();
-  Coordinates* coord = f_in.getCoordinates();
+Field3D Div_par_fvv_heating_indexed(const Field3D& f, const Field3D& v,
+                                    const Field3D& wave_speed, Field3D& flow_ylow,
+                                    bool fixflux) {
+  const Mesh* mesh = f.getMesh();
+  const Coordinates* coord = f.getCoordinates();
   CellEdges cellboundary;
 
-  if (f_in.isFci()) {
-    // FCI version, using yup/down fields
-    ASSERT1(f_in.hasParallelSlices());
-    ASSERT1(v_in.hasParallelSlices());
-
-    const auto B = coord->Bxy();
-    const auto B_up = coord->Bxy().yup();
-    const auto B_down = coord->Bxy().ydown();
-
-    const auto& f_up = f_in.yup();
-    const auto& f_down = f_in.ydown();
-
-    const auto& v_up = v_in.yup();
-    const auto& v_down = v_in.ydown();
-
-    const auto g_22 = coord->g_22();
-    const auto dy = coord->dy();
-
-    Field3D result{emptyFrom(f_in)};
-    flow_ylow = zeroFrom(f_in);
-
-    BOUT_FOR(i, f_in.getRegion("RGN_NOBNDRY")) {
-      const auto iyp = i.yp();
-      const auto iym = i.ym();
-
-      //Maximum local wave speed
-      const BoutReal amax = BOUTMAX(wave_speed_in[i], std::abs(v_in[i]),
-                                    std::abs(v_up[iyp]), std::abs(v_down[iym]));
-
-      result[i] =
-          B[i]
-          * ((f_up[iyp] * v_up[iyp] * v_up[iyp] / B_up[iyp])
-             - (f_down[iym] * v_down[iym] * v_down[iym] / B_down[iym])
-             // Penalty terms. This implementation is very dissipative.
-             // Note: This version adds a viscosity that damps gradients of velocity
-             + amax * (f_in[i] + f_up[iyp]) * (v_in[i] - v_up[iyp]) / (B[i] + B_up[iyp])
-             + amax * (f_in[i] + f_down[iym]) * (v_in[i] - v_down[iym])
-                   / (B[i] + B_down[iym]))
-          / (2 * dy[i] * sqrt(g_22[i]));
-
-#if CHECK > 0
-      if (!std::isfinite(result[i])) {
-        throw BoutException("Non-finite value in Div_par_fvv at {}\n"
-                            "fup {} vup {} fdown {} vdown {} amax {}\n",
-                            "B {} Bup {} Bdown {} dy {} sqrt(g_22} {}", i, f_up[i],
-                            v_up[i], f_down[i], v_down[i], amax, B[i], B_up[i], B_down[i],
-                            dy[i], sqrt(g_22[i]));
-      }
-#endif
-    }
-    return result;
-  }
-
-  /// Ensure that f, v and wave_speed are field aligned
-  Field3D f = toFieldAligned(f_in, "RGN_NOX");
-  Field3D v = toFieldAligned(v_in, "RGN_NOX");
-  Field3D wave_speed = toFieldAligned(wave_speed_in, "RGN_NOX");
-
-  // result and flow_ylow are field-aligned.
-  // Will be converted to non-aligned before return.
   Field3D result{zeroFrom(f)};
   flow_ylow = zeroFrom(f);
 
@@ -1361,9 +1161,243 @@ Field3D Div_par_fvv_heating(const Field3D& f_in, const Field3D& v_in,
       }
     }
   }
-  // Retain the upper boundary face as well as the interior faces.
-  flow_ylow = fromFieldAligned(flow_ylow, "RGN_NOX");
+  return result;
+}
+
+template <typename CellEdges>
+Field3D Div_par_fvv_heating_via_aligned(const Field3D& f_in, const Field3D& v_in,
+                                        const Field3D& wave_speed_in, Field3D& flow_ylow,
+                                        bool fixflux) {
+  const Field3D f = toFieldAligned(f_in, "RGN_NOX");
+  const Field3D v = toFieldAligned(v_in, "RGN_NOX");
+  const Field3D ws = toFieldAligned(wave_speed_in, "RGN_NOX");
+  const Field3D result =
+      Div_par_fvv_heating_indexed<CellEdges>(f, v, ws, flow_ylow, fixflux);
+  {
+    flow_ylow = fromFieldAligned(flow_ylow, "RGN_NOX");
+  }
   return fromFieldAligned(result, "RGN_NOBNDRY");
+}
+
+} // namespace detail
+
+template <typename CellEdges>
+Field3D Div_par_mod(const Field3D& f_in, const Field3D& v_in,
+                    const Field3D& wave_speed_in, Field3D& flow_ylow, bool fixflux,
+                    bool dissipative) {
+
+  Coordinates* coord = f_in.getCoordinates();
+  ASSERT1_FIELDS_COMPATIBLE(f_in, v_in);
+
+  if (f_in.isFci()) {
+    // Use mid-point (cell boundary) averages
+
+    ASSERT1(f_in.hasParallelSlices());
+    ASSERT1(v_in.hasParallelSlices());
+    ASSERT1(wave_speed_in.hasParallelSlices());
+
+    const auto& f_up = f_in.yup();
+    const auto& f_down = f_in.ydown();
+
+    const auto& v_up = v_in.yup();
+    const auto& v_down = v_in.ydown();
+
+    const auto& wave_speed_up = wave_speed_in.yup();
+    const auto& wave_speed_down = wave_speed_in.ydown();
+
+    Field3D result{emptyFrom(f_in)};
+    flow_ylow = zeroFrom(f_in);
+    const auto yboundary = coord->getYBoundary();
+    BOUT_FOR(i, f_in.getRegion("RGN_NOBNDRY")) {
+      const auto iyp = i.yp();
+      const auto iym = i.ym();
+
+      result[i] = (0.25 * (f_in[i] + f_up[iyp]) * (v_in[i] + v_up[iyp])
+                       * coord->cell_area_yhigh()[i]
+                   - 0.25 * (f_in[i] + f_down[iym]) * (v_in[i] + v_down[iym])
+                         * coord->cell_area_ylow()[i])
+                  / coord->cell_volume()[i];
+
+      if (dissipative) {
+        const BoutReal amax_up =
+            ((fixflux) && (yboundary.contains<+1>(i)))
+                ? 0.0
+                : BOUTMAX(fabs(wave_speed_in[i]), fabs(wave_speed_up[iyp]),
+                          fabs(v_up[iyp]), fabs(v_in[i]));
+
+        const BoutReal amax_down =
+            ((fixflux) && (yboundary.contains<-1>(i)))
+                ? 0.0
+                : BOUTMAX(fabs(wave_speed_in[i]), fabs(wave_speed_down[iym]),
+                          fabs(v_down[iym]), fabs(v_in[i]));
+
+        result[i] +=
+            0.5
+            * (amax_up * (f_in[i] - f_up[iyp]) * coord->cell_area_yhigh()[i]
+               + amax_down * (f_in[i] - f_down[iym]) * coord->cell_area_ylow()[i])
+            / coord->cell_volume()[i];
+      }
+    }
+    return result;
+  }
+  ASSERT1_FIELDS_COMPATIBLE(f_in, wave_speed_in);
+
+  // Throw error when not Fci
+  if (dissipative) {
+    throw BoutException("Using dissipative flag in Div_par_mod but no Fci parallel "
+                        "transform. This flag will have no impact on the simulation");
+  }
+
+  ASSERT2(f_in.getDirectionY() == v_in.getDirectionY());
+  ASSERT2(f_in.getDirectionY() == wave_speed_in.getDirectionY());
+  return detail::Div_par_mod_via_aligned<CellEdges>(f_in, v_in, wave_speed_in, flow_ylow,
+                                                    fixflux);
+}
+
+template <typename CellEdges>
+Field3D Div_par_fvv(const Field3D& f_in, const Field3D& v_in,
+                    const Field3D& wave_speed_in, bool fixflux) {
+  ASSERT1_FIELDS_COMPATIBLE(f_in, v_in);
+  const Coordinates* coord = f_in.getCoordinates();
+
+  if (f_in.isFci()) {
+    // FCI version, using yup/down fields
+    ASSERT1(f_in.hasParallelSlices());
+    ASSERT1(v_in.hasParallelSlices());
+    ASSERT1(wave_speed_in.hasParallelSlices());
+
+    const auto& B = coord->Bxy();
+    const auto& B_up = coord->Bxy().yup();
+    const auto& B_down = coord->Bxy().ydown();
+
+    const auto& f_up = f_in.yup();
+    const auto& f_down = f_in.ydown();
+
+    const auto& v_up = v_in.yup();
+    const auto& v_down = v_in.ydown();
+
+    const auto& wave_speed_up = wave_speed_in.yup();
+    const auto& wave_speed_down = wave_speed_in.ydown();
+
+    const auto& g_22 = coord->g_22();
+    const auto& dy = coord->dy();
+
+    const auto yboundary = coord->getYBoundary();
+
+    Field3D result{emptyFrom(f_in)};
+    BOUT_FOR(i, f_in.getRegion("RGN_NOBNDRY")) {
+      const auto iyp = i.yp();
+      const auto iym = i.ym();
+
+      // Maximum local wave speed
+
+      const BoutReal amax_up =
+          ((fixflux) && (yboundary.contains<+1>(i)))
+              ? 0.0
+              : BOUTMAX(fabs(wave_speed_in[i]), fabs(wave_speed_up[iyp]), fabs(v_up[iyp]),
+                        fabs(v_in[i]));
+
+      const BoutReal amax_down =
+          ((fixflux) && (yboundary.contains<-1>(i)))
+              ? 0.0
+              : BOUTMAX(fabs(wave_speed_in[i]), fabs(wave_speed_down[iym]),
+                        fabs(v_down[iym]), fabs(v_in[i]));
+
+      result[i] =
+          B[i]
+          * ((f_up[iyp] * v_up[iyp] * v_up[iyp] / B_up[iyp])
+             - (f_down[iym] * v_down[iym] * v_down[iym] / B_down[iym])
+             // Penalty terms. This implementation is very dissipative.
+             // Note: This version adds a viscosity that damps gradients of velocity
+             + amax_up * (f_in[i] + f_up[iyp]) * (v_in[i] - v_up[iyp])
+                   / (B[i] + B_up[iyp])
+             + amax_down * (f_in[i] + f_down[iym]) * (v_in[i] - v_down[iym])
+                   / (B[i] + B_down[iym]))
+          / (2 * dy[i] * sqrt(g_22[i]));
+
+#if CHECK > 0
+      if (!std::isfinite(result[i])) {
+        throw BoutException("Non-finite value in Div_par_fvv at {}\n"
+                            "fup {} vup {} fdown {} vdown {} amax_up {} amax_down {}\n",
+                            "B {} Bup {} Bdown {} dy {} sqrt(g_22} {}", i, f_up[iyp],
+                            v_up[iyp], f_down[iym], v_down[iym], amax_up, amax_down, B[i],
+                            B_up[iyp], B_down[iym], dy[i], sqrt(g_22[i]));
+      }
+#endif
+    }
+    return result;
+  }
+
+  ASSERT1(areFieldsCompatible(f_in, wave_speed_in));
+
+  return detail::Div_par_fvv_via_aligned<CellEdges>(f_in, v_in, wave_speed_in, fixflux);
+}
+
+template <typename CellEdges>
+Field3D Div_par_fvv_heating(const Field3D& f_in, const Field3D& v_in,
+                            const Field3D& wave_speed_in, Field3D& flow_ylow,
+                            bool fixflux) {
+
+  ASSERT1(areFieldsCompatible(f_in, v_in));
+  ASSERT1(areFieldsCompatible(f_in, wave_speed_in));
+
+  Coordinates* coord = f_in.getCoordinates();
+
+  if (f_in.isFci()) {
+    // FCI version, using yup/down fields
+    ASSERT1(f_in.hasParallelSlices());
+    ASSERT1(v_in.hasParallelSlices());
+
+    const auto B = coord->Bxy();
+    const auto B_up = coord->Bxy().yup();
+    const auto B_down = coord->Bxy().ydown();
+
+    const auto& f_up = f_in.yup();
+    const auto& f_down = f_in.ydown();
+
+    const auto& v_up = v_in.yup();
+    const auto& v_down = v_in.ydown();
+
+    const auto g_22 = coord->g_22();
+    const auto dy = coord->dy();
+
+    Field3D result{emptyFrom(f_in)};
+    flow_ylow = zeroFrom(f_in);
+
+    BOUT_FOR(i, f_in.getRegion("RGN_NOBNDRY")) {
+      const auto iyp = i.yp();
+      const auto iym = i.ym();
+
+      //Maximum local wave speed
+      const BoutReal amax = BOUTMAX(wave_speed_in[i], std::abs(v_in[i]),
+                                    std::abs(v_up[iyp]), std::abs(v_down[iym]));
+
+      result[i] =
+          B[i]
+          * ((f_up[iyp] * v_up[iyp] * v_up[iyp] / B_up[iyp])
+             - (f_down[iym] * v_down[iym] * v_down[iym] / B_down[iym])
+             // Penalty terms. This implementation is very dissipative.
+             // Note: This version adds a viscosity that damps gradients of velocity
+             + amax * (f_in[i] + f_up[iyp]) * (v_in[i] - v_up[iyp]) / (B[i] + B_up[iyp])
+             + amax * (f_in[i] + f_down[iym]) * (v_in[i] - v_down[iym])
+                   / (B[i] + B_down[iym]))
+          / (2 * dy[i] * sqrt(g_22[i]));
+
+#if CHECK > 0
+      if (!std::isfinite(result[i])) {
+        throw BoutException("Non-finite value in Div_par_fvv at {}\n"
+                            "fup {} vup {} fdown {} vdown {} amax {}\n",
+                            "B {} Bup {} Bdown {} dy {} sqrt(g_22} {}", i, f_up[i],
+                            v_up[i], f_down[i], v_down[i], amax, B[i], B_up[i], B_down[i],
+                            dy[i], sqrt(g_22[i]));
+      }
+#endif
+    }
+    return result;
+  }
+
+  return detail::Div_par_fvv_heating_via_aligned<CellEdges>(f_in, v_in, wave_speed_in,
+                                                            flow_ylow, fixflux);
 }
 
 /// Div ( a g Grad_perp(f) )  -- Perpendicular gradient-driven advection
