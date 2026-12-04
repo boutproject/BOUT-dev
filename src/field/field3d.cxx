@@ -812,11 +812,11 @@ void shiftZ(Field3D& var, int jx, int jy, double zangle) {
 
   fft.forward(var(jx, jy, localmesh.zstart));
 
-  BoutReal const zlength = var.getCoordinates()->zlength()(jx, jy);
+  const BoutReal zlength = var.getCoordinates()->zlength()(jx, jy);
 
   // Apply phase shift
   for (int jz = 1; jz < fft.nmodes(); jz++) {
-    BoutReal const kwave = jz * 2.0 * PI / zlength; // wave number is 1/[rad]
+    const BoutReal kwave = jz * 2.0 * PI / zlength; // wave number is 1/[rad]
     fft[jz] *= dcomplex(cos(kwave * zangle), -sin(kwave * zangle));
   }
 
