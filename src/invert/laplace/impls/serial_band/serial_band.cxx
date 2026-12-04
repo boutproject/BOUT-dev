@@ -97,8 +97,8 @@ FieldPerp LaplaceSerialBand::solve(const FieldPerp& b, const FieldPerp& x0) {
 
   int jy = b.getIndex();
 
-  int ncz = localmesh->LocalNz;
-  int ncx = localmesh->LocalNx - 1;
+  const int ncz = localmesh->GlobalNzNoBoundaries;
+  const int ncx = localmesh->LocalNx - 1;
 
   int xbndry = localmesh->xstart; // Width of the x boundary
   // If the flags to assign that only one guard cell should be used is set
@@ -113,9 +113,9 @@ FieldPerp LaplaceSerialBand::solve(const FieldPerp& b, const FieldPerp& x0) {
     if (((ix < xbndry) && isInnerBoundaryFlagSet(INVERT_SET))
         || ((ncx - ix < xbndry) && (isOuterBoundaryFlagSet(INVERT_SET)))) {
       // Use the values in x0 in the boundary
-      rfft(x0[ix], ncz, &bk(ix, 0));
+      rfft(&x0(ix, localmesh->zstart), ncz, &bk(ix, 0));
     } else {
-      rfft(b[ix], ncz, &bk(ix, 0));
+      rfft(&b(ix, localmesh->zstart), ncz, &bk(ix, 0));
     }
   }
 
@@ -447,7 +447,7 @@ FieldPerp LaplaceSerialBand::solve(const FieldPerp& b, const FieldPerp& x0) {
       xk(ix, 0) = 0.0;
     }
 
-    irfft(&xk(ix, 0), ncz, x[ix]);
+    irfft(&xk(ix, 0), ncz, &x(ix, localmesh->zstart));
   }
 
   checkData(x);
