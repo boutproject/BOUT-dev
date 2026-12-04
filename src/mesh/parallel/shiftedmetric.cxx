@@ -123,6 +123,26 @@ void ShiftedMetric::cachePhases() {
       }
     }
   }
+
+  neighbour_row_phases.resize(2);
+  for (int side = 0; side < 2; ++side) {
+    auto& phase = neighbour_row_phases[side];
+    phase.y_offset = side == 0 ? 1 : -1;
+    phase.phase_shift = Tensor<dcomplex>(mesh.LocalNx, mesh.LocalNy, nmodes);
+    BOUT_FOR(i, mesh.getRegion2D("RGN_NOX")) {
+      const int sy = i.y() + phase.y_offset;
+      if (sy < 0 || sy >= mesh.LocalNy) {
+        continue;
+      }
+      const BoutReal delta = zShift(i.x(), sy) - zShift[i];
+      for (int k = 0; k < nmodes; ++k) {
+        const BoutReal angle = k * TWOPI * delta / zlength;
+        // c2r cannot carry the imaginary part of the even-NZ Nyquist mode.
+        phase.phase_shift(i.x(), i.y(), k) = dcomplex(
+            cos(angle), mesh.LocalNz % 2 == 0 && k == nmodes - 1 ? 0.0 : sin(angle));
+      }
+    }
+  }
 }
 
 /*!
@@ -174,6 +194,51 @@ Field3D ShiftedMetric::shiftZ(const Field3D& f, const Tensor<dcomplex>& phs,
   }
 
   return result;
+}
+
+std::vector<Field3D>
+ShiftedMetric::shiftRowsToNeighbourFrames(const Field3D& f,
+                                          const std::vector<int>& offsets) const {
+  ASSERT1(f.getMesh() == &mesh);
+  ASSERT1(f.getLocation() == location);
+  ASSERT1(f.getDirectionY() == YDirectionType::Standard);
+  std::vector<Field3D> results;
+  results.reserve(offsets.size());
+  for (const int offset : offsets) {
+    if (offset != 1 && offset != -1) {
+      throw BoutException(
+          "ShiftedMetric::shiftRowsToNeighbourFrames requires offsets +/-1");
+    }
+    results.push_back(zeroFrom(f));
+  }
+  if (offsets.empty()) {
+    return results;
+  }
+  // Work from each source row so its forward transform is reused by all offsets.
+  BOUT_FOR(i, mesh.getRegion2D("RGN_NOX")) {
+    Array<dcomplex> modes(nmodes);
+    if (mesh.LocalNz > 1) {
+      rfft(&f(i, 0), mesh.LocalNz, modes.begin());
+    }
+    for (size_t side = 0; side < offsets.size(); ++side) {
+      const int y = i.y() - offsets[side];
+      if (y < 0 || y >= mesh.LocalNy) {
+        continue;
+      }
+      if (mesh.LocalNz == 1) {
+        results[side](i.x(), y, 0) = f(i, 0);
+        continue;
+      }
+      const auto& phase = neighbour_row_phases[offsets[side] == 1 ? 0 : 1];
+      Array<dcomplex> shifted(modes);
+      shifted.ensureUnique();
+      for (int k = 1; k < nmodes; ++k) {
+        shifted[k] *= phase.phase_shift(i.x(), y, k);
+      }
+      irfft(shifted.begin(), mesh.LocalNz, &results[side](i.x(), y, 0));
+    }
+  }
+  return results;
 }
 
 FieldPerp ShiftedMetric::shiftZ(const FieldPerp& f, const Tensor<dcomplex>& phs,

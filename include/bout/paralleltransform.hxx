@@ -196,6 +196,15 @@ public:
    */
   void calcParallelSlices(Field3D& f) override;
 
+  /// Express neighbouring rows of a standard-frame field in each base row's frame.
+  /// For offset o, result(y,z) samples f(y+o,z+zShift(y+o)-zShift(y)).
+  /// Offsets must be +1 or -1. All valid Y rows, including guards, are filled
+  /// for physical X indices; rows without a source and X guards are zero.
+  /// A forward Z FFT is shared across offsets. For even NZ the Nyquist phase
+  /// is explicitly real, cos(k_N * relative_shift).
+  std::vector<Field3D> shiftRowsToNeighbourFrames(const Field3D& f,
+                                                  const std::vector<int>& offsets) const;
+
   using ParallelTransform::toFieldAligned;
 
   /*!
@@ -277,6 +286,9 @@ private:
   /// slice[n + i] stores offset -(i+1)
   /// where i goes from 0 to (n-1), with n the number of y guard cells
   std::vector<ParallelSlicePhase> parallel_slice_phases;
+
+  /// Relative phases for +1 and -1 on all valid base rows, including Y guards.
+  std::vector<ParallelSlicePhase> neighbour_row_phases;
 
   /*!
    * Shift a 2D field in Z.

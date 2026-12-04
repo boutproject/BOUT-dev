@@ -461,4 +461,108 @@ TYPED_TEST(ShiftedMetricTest, CalcParallelSlices) {
   EXPECT_TRUE(
       IsFieldEqual(this->input.ynext(-2), expected_down_2, "RGN_YDOWN2", FFTTolerance));
 }
+
+#include "fake_mesh_fixture.hxx"
+
+namespace {
+template <int NZ>
+struct NeighbourGrid {
+  static constexpr int nz = NZ;
+};
+
+template <typename Grid>
+class NeighbourFramesTest : public FakeMeshFixture_tmpl<5, 12, Grid::nz, false, 2> {
+public:
+  Field2D shifts(BoutReal increment, BoutReal offset = 0.0) {
+    Field2D result{0.0};
+    const BoutReal dz = bout::globals::mesh->getCoordinates()->zlength()(0, 0) / Grid::nz;
+    BOUT_FOR_SERIAL(i, result.getRegion("RGN_ALL")) {
+      result[i] = (increment * i.y() * (i.x() + 1) + offset * (i.x() + 1)) * dz;
+    }
+    return result;
+  }
+
+  Field3D field() {
+    Field3D f{0.0};
+    BOUT_FOR_SERIAL(i, f.getRegion("RGN_ALL")) {
+      f[i] = std::sin(0.7 * i.z() + 0.3 * i.y()) + 0.2 * i.x() + 0.1 * i.y()
+             + (i.z() % 2 ? -0.4 : 0.4);
+    }
+    return f;
+  }
+
+  ShiftedMetric transform(const Field2D& zs) {
+    auto* mesh = bout::globals::mesh;
+    return ShiftedMetric(*mesh, CELL_CENTRE, zs, mesh->getCoordinates()->zlength()(0, 0));
+  }
+};
+
+using NeighbourGrids = ::testing::Types<NeighbourGrid<8>, NeighbourGrid<9>>;
+TYPED_TEST_SUITE(NeighbourFramesTest, NeighbourGrids);
+
+TYPED_TEST(NeighbourFramesTest, MatchesParallelSlices) {
+  auto* mesh = bout::globals::mesh;
+  auto transform = this->transform(this->shifts(0.3));
+  auto f = this->field();
+  const auto neighbours = transform.shiftRowsToNeighbourFrames(f, {1, -1});
+  transform.calcParallelSlices(f);
+  for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+    for (int y = mesh->ystart; y <= mesh->yend; ++y) {
+      for (int z = 0; z < mesh->LocalNz; ++z) {
+        EXPECT_NEAR(neighbours[0](x, y, z), f.yup()(x, y + 1, z), 2e-13);
+        EXPECT_NEAR(neighbours[1](x, y, z), f.ydown()(x, y - 1, z), 2e-13);
+      }
+    }
+  }
+}
+
+TYPED_TEST(NeighbourFramesTest, IdentityAndIntegerShiftsIncludeGuards) {
+  auto* mesh = bout::globals::mesh;
+  const auto f = this->field();
+  for (BoutReal increment : {0.0, 1.0}) {
+    auto transform = this->transform(this->shifts(increment, 0.5));
+    const auto neighbours = transform.shiftRowsToNeighbourFrames(f, {1, -1});
+    for (int side = 0; side < 2; ++side) {
+      const int offset = side == 0 ? 1 : -1;
+      for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+        for (int y = 0; y < mesh->LocalNy; ++y) {
+          for (int z = 0; z < mesh->LocalNz; ++z) {
+            const int src = y + offset;
+            const int kz =
+                (z + int(increment) * offset * (x + 1) + mesh->LocalNz) % mesh->LocalNz;
+            EXPECT_NEAR(neighbours[side](x, y, z),
+                        src < 0 || src >= mesh->LocalNy ? 0.0 : f(x, src, kz), 2e-13);
+          }
+        }
+      }
+    }
+  }
+}
+
+TYPED_TEST(NeighbourFramesTest, OffsetInvarianceAndRowSums) {
+  auto* mesh = bout::globals::mesh;
+  const auto f = this->field();
+  auto original = this->transform(this->shifts(0.3));
+  auto shifted = this->transform(this->shifts(0.3, 0.5));
+  const auto a = original.shiftRowsToNeighbourFrames(f, {1, -1});
+  const auto b = shifted.shiftRowsToNeighbourFrames(f, {1, -1});
+  for (int side = 0; side < 2; ++side) {
+    const int offset = side == 0 ? 1 : -1;
+    for (int x = mesh->xstart; x <= mesh->xend; ++x) {
+      for (int y = std::max(0, -offset); y < mesh->LocalNy - std::max(0, offset); ++y) {
+        BoutReal src_sum = 0.0, dst_sum = 0.0;
+        for (int z = 0; z < mesh->LocalNz; ++z) {
+          EXPECT_NEAR(a[side](x, y, z), b[side](x, y, z), 2e-13);
+          src_sum += f(x, y + offset, z);
+          dst_sum += a[side](x, y, z);
+        }
+        EXPECT_NEAR(src_sum, dst_sum, 2e-13 * mesh->LocalNz);
+      }
+    }
+  }
+  EXPECT_THROW(original.shiftRowsToNeighbourFrames(f, {0}), BoutException);
+  EXPECT_TRUE(original.shiftRowsToNeighbourFrames(f, {}).empty());
+}
+} // namespace
+
 #endif
