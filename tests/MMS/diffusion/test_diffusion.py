@@ -8,7 +8,9 @@ try:
 except:
     pass
 
-from boututils.run_wrapper import shell, launch_safe
+from pathlib import Path
+
+from boututils.run_wrapper import launch_safe
 from boutdata.collect import collect
 
 from numpy import sqrt, max, abs, mean, array, log
@@ -32,7 +34,8 @@ def test_diffusion():
         print("Running with " + args)
 
         # Delete old data
-        shell(["rm data/BOUT.dmp.*.nc"])
+        for dump_file in Path("data").glob("BOUT.dmp.*.nc"):
+            dump_file.unlink()
 
         # Command to run
         cmd = "./cyto " + args
