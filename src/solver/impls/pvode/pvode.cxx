@@ -433,6 +433,7 @@ void PvodeSolver::rhs([[maybe_unused]] int N, BoutReal t, BoutReal* udata,
 
 void PvodeSolver::gloc([[maybe_unused]] int N, BoutReal t, BoutReal* udata,
                        BoutReal* dudata) {
+  const bout::profiling::ProfileRange profile_range("PvodeSolver::gloc");
   TRACE("Running RHS: PvodeSolver::gloc({})", t);
 
   Timer timer("rhs");

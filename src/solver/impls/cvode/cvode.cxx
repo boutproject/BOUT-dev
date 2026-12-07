@@ -926,17 +926,23 @@ void CvodeSolver::rhs(BoutReal t, N_Vector u, N_Vector du, bool linear) {
   const auto backend = nvector_backend();
 
   // Load state from udata
-  backend.copy_state_from_vector(u);
+  PROFILE_REGION("CvodeSolver::rhs::load_state") {
+    backend.copy_state_from_vector(u);
+  }
 
   // Get the current timestep
   // Note: CVodeGetCurrentStep updated too late in older versions
-  CVodeGetLastStep(cvode_mem, &hcur);
+  PROFILE_REGION("CvodeSolver::rhs::get_last_step") {
+    CVodeGetLastStep(cvode_mem, &hcur);
+  }
 
   // Call RHS function
   run_rhs(t, linear);
 
   // Save derivatives to dudata
-  backend.copy_state_and_deriv_to_vectors(u, du);
+  PROFILE_REGION("CvodeSolver::rhs::save_callback_outputs") {
+    backend.copy_state_and_deriv_to_vectors(u, du);
+  }
 }
 
 void CvodeSolver::rhs(BoutReal t, BoutReal* u, BoutReal* du, bool linear) {
@@ -944,17 +950,23 @@ void CvodeSolver::rhs(BoutReal t, BoutReal* u, BoutReal* du, bool linear) {
   TRACE("Running RHS: CvodeSolver::res({})", t);
 
   // Load state
-  load_vars(u);
+  PROFILE_REGION("CvodeSolver::rhs::load_state") {
+    load_vars(u);
+  }
 
   // Get the current timestep
   // Note: CVodeGetCurrentStep updated too late in older versions
-  CVodeGetLastStep(cvode_mem, &hcur);
+  PROFILE_REGION("CvodeSolver::rhs::get_last_step") {
+    CVodeGetLastStep(cvode_mem, &hcur);
+  }
 
   // Call RHS function
   run_rhs(t, linear);
 
   // Save derivatives to du
-  save_derivs(du);
+  PROFILE_REGION("CvodeSolver::rhs::save_callback_outputs") {
+    save_derivs(du);
+  }
 }
 
 /**************************************************************************

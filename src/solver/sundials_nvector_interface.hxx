@@ -32,6 +32,7 @@
 #include "bout/build_defines.hxx"
 #include "bout/field2d.hxx"
 #include "bout/globals.hxx"
+#include "bout/profiling.hxx"
 #include "bout/region.hxx"
 #include "bout/solver.hxx"
 #include "bout/sundials_backports.hxx"
@@ -241,19 +242,33 @@ public:
     if (use_cuda() && cuda_packing->async_transfers) {
       const bout::profiling::ProfileRange range(
           "SundialsNVectorInterface::save_cuda_pair");
-      cuda_packing->wait_for_fields();
+      PROFILE_REGION("SundialsNVectorInterface::wait_for_fields") {
+        cuda_packing->wait_for_fields();
+      }
       // User RHS/preconditioner/Jacobian functions may use arbitrary streams.
       // Keep one producer fence for the pair rather than one per transfer.
-      SundialsCudaPacking::check(cudaDeviceSynchronize());
-      prepare_cuda_fields(false, false);
-      prepare_cuda_fields(true, false);
-      if (!solver.v2d.empty() || !solver.v3d.empty()) {
+      PROFILE_REGION("SundialsNVectorInterface::wait_for_producer") {
         SundialsCudaPacking::check(cudaDeviceSynchronize());
       }
+      PROFILE_REGION("SundialsNVectorInterface::prepare_fields") {
+        prepare_cuda_fields(false, false);
+        prepare_cuda_fields(true, false);
+      }
+      if (!solver.v2d.empty() || !solver.v3d.empty()) {
+        PROFILE_REGION("SundialsNVectorInterface::wait_for_preparation") {
+          SundialsCudaPacking::check(cudaDeviceSynchronize());
+        }
+      }
       try {
-        queue_cuda_transfer(u, false, false, true);
-        queue_cuda_transfer(du, true, false, true);
-        cuda_packing->record_field_reads();
+        PROFILE_REGION("SundialsNVectorInterface::queue_state_save") {
+          queue_cuda_transfer(u, false, false, true);
+        }
+        PROFILE_REGION("SundialsNVectorInterface::queue_deriv_save") {
+          queue_cuda_transfer(du, true, false, true);
+        }
+        PROFILE_REGION("SundialsNVectorInterface::record_field_reads") {
+          cuda_packing->record_field_reads();
+        }
       } catch (...) {
         cuda_packing->synchronize_noexcept();
         throw;
@@ -449,25 +464,39 @@ private:
     const bout::profiling::ProfileRange range(
         load ? "SundialsNVectorInterface::load_cuda"
              : "SundialsNVectorInterface::save_cuda");
-    cuda_packing->wait_for_fields();
+    PROFILE_REGION("SundialsNVectorInterface::wait_for_fields") {
+      cuda_packing->wait_for_fields();
+    }
     // Loads consume vectors on our shared stream. They do not need a device-wide
     // fence before preparation, which only sets vector metadata when loading.
     if (!cuda_packing->async_transfers || !load) {
-      SundialsCudaPacking::check(cudaDeviceSynchronize());
+      PROFILE_REGION("SundialsNVectorInterface::wait_for_producer") {
+        SundialsCudaPacking::check(cudaDeviceSynchronize());
+      }
     }
-    prepare_cuda_fields(derivatives, load);
+    PROFILE_REGION("SundialsNVectorInterface::prepare_fields") {
+      prepare_cuda_fields(derivatives, load);
+    }
     if (!cuda_packing->async_transfers
         || (!load && (!solver.v2d.empty() || !solver.v3d.empty()))) {
-      SundialsCudaPacking::check(cudaDeviceSynchronize());
+      PROFILE_REGION("SundialsNVectorInterface::wait_for_preparation") {
+        SundialsCudaPacking::check(cudaDeviceSynchronize());
+      }
     }
     try {
-      queue_cuda_transfer(vec, derivatives, load);
+      PROFILE_REGION("SundialsNVectorInterface::queue_transfer") {
+        queue_cuda_transfer(vec, derivatives, load);
+      }
       if (cuda_packing->async_transfers) {
         // Keep standalone saves synchronous too: callers may mutate fields as
         // soon as this method returns. Only paired callback saves defer the wait.
-        cuda_packing->synchronize();
+        PROFILE_REGION("SundialsNVectorInterface::wait_for_transfer") {
+          cuda_packing->synchronize();
+        }
       } else {
-        SundialsCudaPacking::check(cudaDeviceSynchronize());
+        PROFILE_REGION("SundialsNVectorInterface::wait_for_transfer") {
+          SundialsCudaPacking::check(cudaDeviceSynchronize());
+        }
       }
     } catch (...) {
       cuda_packing->synchronize_noexcept();

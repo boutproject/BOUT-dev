@@ -44,6 +44,7 @@ product endorsement purposes.
 ......................................................................*/
 
 #include "mpi.h"
+#include <bout/profiling.hxx>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -184,6 +185,7 @@ void N_VFree(N_Vector x)
 
 void N_VLinearSum(real a, N_Vector x, real b, N_Vector y, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VLinearSum");
   integer N;
   real c, *xd, *yd, *zd;
   N_Vector v, v1, v2;
@@ -274,6 +276,7 @@ void N_VLinearSum(real a, N_Vector x, real b, N_Vector y, N_Vector z)
 
 void N_VConst(real c, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VConst");
   integer N;
   real *zd;
 
@@ -293,6 +296,7 @@ void N_VConst(real c, N_Vector z)
 
 void N_VProd(N_Vector x, N_Vector y, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VProd");
   integer i, N;
   real *xd, *yd, *zd;
 
@@ -308,6 +312,7 @@ void N_VProd(N_Vector x, N_Vector y, N_Vector z)
 
 void N_VDiv(N_Vector x, N_Vector y, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VDiv");
   integer N;
   real *xd, *yd, *zd;
 
@@ -329,6 +334,7 @@ void N_VDiv(N_Vector x, N_Vector y, N_Vector z)
 
 void N_VScale(real c, N_Vector x, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VScale");
   integer N;
   real *xd, *zd;
 
@@ -358,6 +364,7 @@ void N_VScale(real c, N_Vector x, N_Vector z)
 
 void N_VAbs(N_Vector x, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VAbs");
   integer N;
   real *xd, *zd;
 
@@ -378,6 +385,7 @@ void N_VAbs(N_Vector x, N_Vector z)
 
 void N_VInv(N_Vector x, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VInv");
   integer N;
   real *xd, *zd;
 
@@ -398,6 +406,7 @@ void N_VInv(N_Vector x, N_Vector z)
 
 void N_VAddConst(N_Vector x, real b, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VAddConst");
   integer N;
   real *xd, *zd;
   
@@ -417,6 +426,7 @@ void N_VAddConst(N_Vector x, real b, N_Vector z)
 
 real N_VDotProd(N_Vector x, N_Vector y)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VDotProd");
   integer loclen;
   real sum = ZERO, *xd, *yd, gsum;
   machEnvType machenv;
@@ -437,6 +447,7 @@ real N_VDotProd(N_Vector x, N_Vector y)
 
 real N_VMaxNorm(N_Vector x)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VMaxNorm");
   integer N;
   real max = ZERO, *xd, gmax;
   machEnvType machenv;
@@ -472,6 +483,7 @@ real N_VMaxNorm(N_Vector x)
 
 real N_VWrmsNorm(N_Vector x, N_Vector w)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VWrmsNorm");
   integer N, N_global;
   real sum = ZERO, *xd, *wd, gsum;
   machEnvType machenv;
@@ -494,6 +506,7 @@ real N_VWrmsNorm(N_Vector x, N_Vector w)
 
 real N_VMin(N_Vector x)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VMin");
   integer N;
   real min, *xd, gmin;
   machEnvType machenv;
@@ -530,6 +543,7 @@ real N_VMin(N_Vector x)
 
 real N_VWL2Norm(N_Vector x, N_Vector w)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VWL2Norm");
   integer N, N_global;
   real sum = ZERO, *xd, *wd, gsum;
   machEnvType machenv;
@@ -553,6 +567,7 @@ real N_VWL2Norm(N_Vector x, N_Vector w)
 
 real N_VL1Norm(N_Vector x)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VL1Norm");
   integer N;
   real sum = ZERO, gsum, *xd;
   machEnvType machenv;
@@ -573,6 +588,7 @@ real N_VL1Norm(N_Vector x)
 
 void N_VCompare(real c, N_Vector x, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VCompare");
   integer i, N;
   real *xd, *zd;
   
@@ -589,6 +605,7 @@ void N_VCompare(real c, N_Vector x, N_Vector z)
 
 boole N_VInvTest(N_Vector x, N_Vector z)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VInvTest");
   integer i, N;
   real *xd, *zd, val, gval;
   machEnvType machenv;
@@ -616,6 +633,7 @@ boole N_VInvTest(N_Vector x, N_Vector z)
 
 boole N_VConstrProdPos(N_Vector c, N_Vector x)
 {
+  const bout::profiling::ProfileRange profile_range("PVODE::N_VConstrProdPos");
   integer i, N;
   boole test;
   real  *xd, *cd;

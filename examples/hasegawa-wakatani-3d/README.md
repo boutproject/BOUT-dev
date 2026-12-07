@@ -45,8 +45,12 @@ Set `type = pvode` in the `[solver]` section of `data/BOUT.inp`.
 Ranges follow `PvodeSolver::run` → `PvodeSolver::integrate` → `PVODE::CVode`
 → `CVStep` → `StepAttempt` → `CVnls` → `CVnlsNewton` → `CVNewtonIteration`
 → `NewtonIteration` → `CVSpgmrSolve` → `SpgmrSolve` → `GMRESIteration`.
-Matrix-vector callbacks nest `PvodeSolver::rhs` and `Solver::run_rhs` beneath
-these levels. Colors cycle automatically with nesting
+Matrix-vector callbacks nest `PvodeSolver::rhs`, `Solver::run_rhs`, and
+`HW3D::rhs` beneath these levels. The model ranges cover the potential solve,
+`phi - n`, halo exchange, and RHS evaluation, including the RAJA kernel
+launch. Bundled PVODE also records vector arithmetic and reductions, such as
+`PVODE::N_VLinearSum`, `PVODE::N_VDotProd`, and `PVODE::N_VWrmsNorm`.
+Colors cycle automatically with nesting
 depth: blue, cyan, green, yellow, orange, magenta, purple, then blue again.
 Depth is tracked separately for each host thread. Scopes close automatically on
 returns and exceptions, and introduce no GPU synchronization.

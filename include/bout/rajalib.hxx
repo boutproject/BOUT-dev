@@ -22,6 +22,8 @@
 
 #if BOUT_HAS_RAJA and !DISABLE_RAJA
 
+#include "bout/profiling.hxx"
+
 #include "RAJA/RAJA.hpp" // using RAJA lib
 
 #if BOUT_HAS_CUDA
@@ -73,6 +75,7 @@ struct RajaForAll {
   ///
   template <typename IndType>
   RajaForAll(const Region<IndType>& region) {
+    const bout::profiling::ProfileRange profile_range("RajaForAll::prepare_indices");
     auto indices = region.getIndices(); // A std::vector of Ind3D objects
     _ob_i_ind.reallocate(indices.size());
     // Copy indices into Array
