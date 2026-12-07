@@ -14,7 +14,7 @@ void applyDeviceTransform(int* data, int size) {
   // NVCC extended device lambdas require a non-private enclosing function.
   // EXEC_POL is synchronous: results must be visible to the host on return.
   RAJA::forall<EXEC_POL>(RAJA::RangeSegment(0, size),
-                        [=] RAJA_DEVICE(int i) { data[i] = 3 * data[i] + 1; });
+                         [=] RAJA_DEVICE(int i) { data[i] = 3 * data[i] + 1; });
 }
 } // namespace
 
