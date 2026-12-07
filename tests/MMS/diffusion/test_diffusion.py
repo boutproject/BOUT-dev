@@ -22,6 +22,7 @@ nproc = 1
 expected_order = 2.0
 order_tolerance = 0.2
 
+
 def run_case(nx: int) -> tuple[float, float]:
     """Run the model with mesh:nx=nx, and return the l-2 (RMS) and
     l-inf (maximum) norms of the error at the final time"""
@@ -39,14 +40,14 @@ def run_case(nx: int) -> tuple[float, float]:
     with open(f"run.log.{nx}", "w") as f:
         f.write(out)
 
-        E_N = collect("E_N", tind=[nout, nout], path="data", info=False)
-        E_N = E_N[0, :, 0, 0]
+    E_N = collect("E_N", tind=[nout, nout], path="data", info=False)
+    E_N = E_N[0, :, 0, 0]
 
-        # Average error over domain, not including guard cells
-        l2 = np.sqrt(np.mean(E_N[1:-1] ** 2))
-        linf = np.max(np.abs(E_N[1:-1]))
+    # Average error over domain, not including guard cells
+    l2 = np.sqrt(np.mean(E_N[1:-1] ** 2))
+    linf = np.max(np.abs(E_N[1:-1]))
 
-        print(f"Error norm: l-2 {l2:e} l-inf {linf:e}")
+    print(f"Error norm: l-2 {l2:e} l-inf {linf:e}")
     return l2, linf
 
 
