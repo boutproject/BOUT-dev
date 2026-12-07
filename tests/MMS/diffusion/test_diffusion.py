@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 
-
-try:
-    from builtins import str
-except:
-    pass
-
 from pathlib import Path
 
 from boutdata.collect import collect
