@@ -18,6 +18,35 @@ error_2 = []  # The L2 error (RMS)
 error_inf = []  # The maximum error
 
 
+def plot_errors(dx, error_2, error_inf, order):
+    """Save a plot of the error scaling to norm.pdf in the run directory.
+    This is only a diagnostic, so it's skipped if matplotlib is missing"""
+    try:
+        # Use Figure directly rather than pyplot, so the plot doesn't
+        # depend on the current (possibly interactive) backend
+        from matplotlib.figure import Figure
+    except ImportError:
+        return
+
+    fig = Figure()
+    ax = fig.subplots()
+
+    ax.plot(dx, error_2, "-o", label=r"$l^2$")
+    ax.plot(dx, error_inf, "-x", label=r"$l^\infty$")
+    ax.plot(dx, error_2[-1] * (dx / dx[-1]) ** order, "--", label=f"Order {order:.1f}")
+
+    ax.legend(loc="upper left")
+    ax.grid()
+
+    ax.set_yscale("log")
+    ax.set_xscale("log")
+
+    ax.set_xlabel(r"Mesh spacing $\delta x$")
+    ax.set_ylabel("Error norm")
+
+    fig.savefig("norm.pdf")
+
+
 def test_diffusion():
     for nx in nxlist:
         args = f"mesh:nx={nx} nout={nout} timestep={timestep}"
@@ -54,33 +83,8 @@ def test_diffusion():
     order = np.log(error_2[-1] / error_2[-2]) / np.log(dx[-1] / dx[-2])
     print(f"Convergence order = {order:f}")
 
-    # Attempt to plot errors
-    try:
-        import matplotlib.pyplot as plt
-
-        plt.plot(dx, error_2, "-o", label=r"$l^2$")
-        plt.plot(dx, error_inf, "-x", label=r"$l^\infty$")
-        plt.plot(
-            dx, error_2[-1] * (dx / dx[-1]) ** order, "--", label="Order %.1f" % order
-        )
-
-        plt.legend(loc="upper left")
-        plt.grid()
-
-        plt.yscale("log")
-        plt.xscale("log")
-
-        plt.xlabel(r"Mesh spacing $\delta x$")
-        plt.ylabel("Error norm")
-
-        plt.savefig("norm.pdf")
-
-        # plt.show()
-        plt.close()
-    except:
-        # Plotting could fail for any number of reasons, and the actual
-        # error raised may depend on, among other things, the current
-        # matplotlib backend, so catch everything
-        pass
+    plot_errors(dx, error_2, error_inf, order)
 
     assert 1.8 < order < 2.2, "Test failed"
+
+
