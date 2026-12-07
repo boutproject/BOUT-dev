@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
+import numpy as np
 from boutdata.collect import collect
 from boututils.run_wrapper import launch_safe
-from numpy import abs, array, log, max, mean, sqrt
 
 # List of NX values to use
 nxlist = [4, 8, 16, 32, 64, 128]
@@ -41,8 +41,8 @@ def test_diffusion():
         E_N = E_N[0, :, 0, 0]
 
         # Average error over domain, not including guard cells
-        l2 = sqrt(mean(E_N[1:-1] ** 2))
-        linf = max(abs(E_N[1:-1]))
+        l2 = np.sqrt(np.mean(E_N[1:-1] ** 2))
+        linf = np.max(np.abs(E_N[1:-1]))
 
         error_2.append(l2)
         error_inf.append(linf)
@@ -50,9 +50,9 @@ def test_diffusion():
         print(f"Error norm: l-2 {l2:e} l-inf {linf:e}")
 
     # Calculate grid spacing
-    dx = 1.0 / (array(nxlist) - 2.0)
+    dx = 1.0 / (np.array(nxlist) - 2.0)
 
-    order = log(error_2[-1] / error_2[-2]) / log(dx[-1] / dx[-2])
+    order = np.log(error_2[-1] / error_2[-2]) / np.log(dx[-1] / dx[-2])
     print(f"Convergence order = {order:f}")
 
     # Attempt to plot errors
