@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import division
-from __future__ import print_function
 
 try:
     from builtins import str
@@ -10,10 +8,9 @@ except:
 
 from pathlib import Path
 
-from boututils.run_wrapper import launch_safe
 from boutdata.collect import collect
-
-from numpy import sqrt, max, abs, mean, array, log
+from boututils.run_wrapper import launch_safe
+from numpy import abs, array, log, max, mean, sqrt
 
 # List of NX values to use
 nxlist = [4, 8, 16, 32, 64, 128]
