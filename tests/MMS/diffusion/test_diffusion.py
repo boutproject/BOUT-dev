@@ -20,23 +20,18 @@ error_inf = []  # The maximum error
 
 def test_diffusion():
     for nx in nxlist:
-        args = (
-            "mesh:nx=" + str(nx) + " nout=" + str(nout) + " timestep=" + str(timestep)
-        )
+        args = f"mesh:nx={nx} nout={nout} timestep={timestep}"
 
-        print("Running with " + args)
+        print(f"Running with {args}")
 
         # Delete old data
         for dump_file in Path("data").glob("BOUT.dmp.*.nc"):
             dump_file.unlink()
 
-        # Command to run
-        cmd = "./cyto " + args
-        # Launch using MPI
-        s, out = launch_safe(cmd, nproc=nproc, pipe=True)
+        s, out = launch_safe(f"./cyto {args}", nproc=nproc, pipe=True)
 
         # Save output to log file
-        f = open("run.log." + str(nx), "w")
+        f = open(f"run.log.{nx}", "w")
         f.write(out)
         f.close()
 
@@ -52,13 +47,13 @@ def test_diffusion():
         error_2.append(l2)
         error_inf.append(linf)
 
-        print("Error norm: l-2 %f l-inf %f" % (l2, linf))
+        print(f"Error norm: l-2 {l2:e} l-inf {linf:e}")
 
     # Calculate grid spacing
     dx = 1.0 / (array(nxlist) - 2.0)
 
     order = log(error_2[-1] / error_2[-2]) / log(dx[-1] / dx[-2])
-    print("Convergence order = %f" % order)
+    print(f"Convergence order = {order:f}")
 
     # Attempt to plot errors
     try:
