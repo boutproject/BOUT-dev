@@ -31,7 +31,7 @@ public:
   using BoutMesh::add_target;
   using BoutMesh::addBoundaryRegions;
   using BoutMesh::chooseProcessorSplit;
-  using BoutMesh::ConnectionInfo;
+  using ConnectionInfo = BoutMesh::ConnectionInfo;
   using BoutMesh::createXBoundaries;
   using BoutMesh::createYBoundaries;
   using BoutMesh::default_connections;
@@ -43,9 +43,9 @@ public:
   using BoutMesh::setXDecompositionIndices;
   using BoutMesh::setYDecompositionIndices;
   using BoutMesh::topology;
-  using BoutMesh::XDecompositionIndices;
+  using XDecompositionIndices = BoutMesh::XDecompositionIndices;
   using BoutMesh::XPROC;
-  using BoutMesh::YDecompositionIndices;
+  using YDecompositionIndices = BoutMesh::YDecompositionIndices;
   using BoutMesh::YPROC;
 };
 

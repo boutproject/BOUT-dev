@@ -81,7 +81,7 @@ public:
   using Solver::globalIndex;
   using Solver::hasJacobian;
   using Solver::hasPreconditioner;
-  using Solver::MonitorInfo;
+  using MonitorInfo = Solver::MonitorInfo;
   using Solver::runJacobian;
   using Solver::runPreconditioner;
 };
