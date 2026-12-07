@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+# MMS test of a 1D diffusion equation: run at a series of resolutions
+# and check that the error in the solution converges at second order
+
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +19,9 @@ nproc = 1
 
 
 def run_case(nx: int) -> tuple[float, float]:
+    """Run the model with mesh:nx=nx, and return the l-2 (RMS) and
+    l-inf (maximum) norms of the error at the final time"""
+
     args = f"mesh:nx={nx} nout={nout} timestep={timestep}"
     print(f"Running with {args}")
 
