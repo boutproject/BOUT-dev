@@ -70,14 +70,9 @@ def plot_errors(dx, error_2, error_inf, order):
 
 
 def test_diffusion():
-
-    error_2 = []  # The L2 error (RMS)
-    error_inf = []  # The maximum error
-
-    for nx in nxlist:
-        l2, linf = run_case(nx)
-        error_2.append(l2)  # The L2 error (RMS)
-        error_inf.append(linf)  # The maximum error
+    errors = np.array([run_case(nx) for nx in nxlist])
+    error_2 = errors[:, 0]  # The L2 error (RMS)
+    error_inf = errors[:, 1]  # The maximum error
 
     # Calculate grid spacing
     dx = 1.0 / (np.array(nxlist) - 2.0)
