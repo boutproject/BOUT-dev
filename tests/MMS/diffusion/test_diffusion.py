@@ -6,6 +6,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 from boutdata.collect import collect
 from boututils.run_wrapper import launch_safe
 
@@ -17,6 +18,9 @@ timestep = 0.1
 
 nproc = 1
 
+# Expected convergence order of the l-2 error norm, and allowed deviation
+expected_order = 2.0
+order_tolerance = 0.2
 
 def run_case(nx: int) -> tuple[float, float]:
     """Run the model with mesh:nx=nx, and return the l-2 (RMS) and
@@ -88,4 +92,7 @@ def test_diffusion():
 
     plot_errors(dx, error_2, error_inf, order)
 
-    assert 1.8 < order < 2.2, "Test failed"
+    assert order == pytest.approx(expected_order, abs=order_tolerance), (
+        f"l-2 error converges at order {order:.3f}, "
+        f"expected {expected_order} ± {order_tolerance}"
+    )
