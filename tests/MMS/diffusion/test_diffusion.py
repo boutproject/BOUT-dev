@@ -29,7 +29,9 @@ error_inf = []  # The maximum error
 
 def test_diffusion():
     for nx in nxlist:
-        args = "mesh:nx=" + str(nx) + " nout=" + str(nout) + " timestep=" + str(timestep)
+        args = (
+            "mesh:nx=" + str(nx) + " nout=" + str(nout) + " timestep=" + str(timestep)
+        )
 
         print("Running with " + args)
 
