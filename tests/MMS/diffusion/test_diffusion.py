@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-# Python script to run and analyse MMS test
-
 from __future__ import division
 from __future__ import print_function
 
@@ -10,12 +8,10 @@ try:
 except:
     pass
 
-from boututils.run_wrapper import shell, build_and_log, launch_safe
+from boututils.run_wrapper import shell, launch_safe
 from boutdata.collect import collect
 
 from numpy import sqrt, max, abs, mean, array, log
-
-build_and_log("MMS diffusion test")
 
 # List of NX values to use
 nxlist = [4, 8, 16, 32, 64, 128]
@@ -28,15 +24,15 @@ nproc = 1
 error_2 = []  # The L2 error (RMS)
 error_inf = []  # The maximum error
 
-def test_diffusion():
 
+def test_diffusion():
     for nx in nxlist:
         args = "mesh:nx=" + str(nx) + " nout=" + str(nout) + " timestep=" + str(timestep)
 
         print("Running with " + args)
 
         # Delete old data
-        shell("rm data/BOUT.dmp.*.nc")
+        shell(["rm data/BOUT.dmp.*.nc"])
 
         # Command to run
         cmd = "./cyto " + args
@@ -66,7 +62,7 @@ def test_diffusion():
     dx = 1.0 / (array(nxlist) - 2.0)
 
     order = log(error_2[-1] / error_2[-2]) / log(dx[-1] / dx[-2])
-    print("Convergence order = %f" % (order))
+    print("Convergence order = %f" % order)
 
     # Attempt to plot errors
     try:
@@ -75,7 +71,7 @@ def test_diffusion():
         plt.plot(dx, error_2, "-o", label=r"$l^2$")
         plt.plot(dx, error_inf, "-x", label=r"$l^\infty$")
         plt.plot(
-            dx, error_2[-1] * (dx / dx[-1]) ** order, "--", label="Order %.1f" % (order)
+            dx, error_2[-1] * (dx / dx[-1]) ** order, "--", label="Order %.1f" % order
         )
 
         plt.legend(loc="upper left")
@@ -97,10 +93,4 @@ def test_diffusion():
         # matplotlib backend, so catch everything
         pass
 
-    if order > 1.8 and order < 2.2:
-        # test for success
-        print(" => Test passed")
-        exit(0)
-    else:
-        print(" => Test failed")
-        exit(1)
+    assert 1.8 < order < 2.2, "Test failed"
