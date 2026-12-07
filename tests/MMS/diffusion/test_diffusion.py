@@ -14,8 +14,30 @@ timestep = 0.1
 
 nproc = 1
 
-error_2 = []  # The L2 error (RMS)
-error_inf = []  # The maximum error
+
+def run_case(nx: int) -> tuple[float, float]:
+    args = f"mesh:nx={nx} nout={nout} timestep={timestep}"
+    print(f"Running with {args}")
+
+    # Delete old data
+    for dump_file in Path("data").glob("BOUT.dmp.*.nc"):
+        dump_file.unlink()
+
+    _, out = launch_safe(f"./cyto {args}", nproc=nproc, pipe=True)
+
+    # Save output to log file
+    with open(f"run.log.{nx}", "w") as f:
+        f.write(out)
+
+        E_N = collect("E_N", tind=[nout, nout], path="data", info=False)
+        E_N = E_N[0, :, 0, 0]
+
+        # Average error over domain, not including guard cells
+        l2 = np.sqrt(np.mean(E_N[1:-1] ** 2))
+        linf = np.max(np.abs(E_N[1:-1]))
+
+        print(f"Error norm: l-2 {l2:e} l-inf {linf:e}")
+    return l2, linf
 
 
 def plot_errors(dx, error_2, error_inf, order):
@@ -48,34 +70,14 @@ def plot_errors(dx, error_2, error_inf, order):
 
 
 def test_diffusion():
+
+    error_2 = []  # The L2 error (RMS)
+    error_inf = []  # The maximum error
+
     for nx in nxlist:
-        args = f"mesh:nx={nx} nout={nout} timestep={timestep}"
-
-        print(f"Running with {args}")
-
-        # Delete old data
-        for dump_file in Path("data").glob("BOUT.dmp.*.nc"):
-            dump_file.unlink()
-
-        _, out = launch_safe(f"./cyto {args}", nproc=nproc, pipe=True)
-
-        # Save output to log file
-    with open(f"run.log.{nx}", "w") as f:
-        f.write(out)
-
-        # Collect data
-        E_N = collect("E_N", tind=[nout, nout], path="data", info=False)
-
-        E_N = E_N[0, :, 0, 0]
-
-        # Average error over domain, not including guard cells
-        l2 = np.sqrt(np.mean(E_N[1:-1] ** 2))
-        linf = np.max(np.abs(E_N[1:-1]))
-
-        error_2.append(l2)
-        error_inf.append(linf)
-
-        print(f"Error norm: l-2 {l2:e} l-inf {linf:e}")
+        l2, linf = run_case(nx)
+        error_2.append(l2)  # The L2 error (RMS)
+        error_inf.append(linf)  # The maximum error
 
     # Calculate grid spacing
     dx = 1.0 / (np.array(nxlist) - 2.0)
@@ -86,5 +88,3 @@ def test_diffusion():
     plot_errors(dx, error_2, error_inf, order)
 
     assert 1.8 < order < 2.2, "Test failed"
-
-
