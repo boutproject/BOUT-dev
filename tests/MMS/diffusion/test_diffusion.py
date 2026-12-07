@@ -31,9 +31,8 @@ def test_diffusion():
         _, out = launch_safe(f"./cyto {args}", nproc=nproc, pipe=True)
 
         # Save output to log file
-        f = open(f"run.log.{nx}", "w")
+    with open(f"run.log.{nx}", "w") as f:
         f.write(out)
-        f.close()
 
         # Collect data
         E_N = collect("E_N", tind=[nout, nout], path="data", info=False)
