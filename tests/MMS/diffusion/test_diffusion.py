@@ -28,7 +28,7 @@ def test_diffusion():
         for dump_file in Path("data").glob("BOUT.dmp.*.nc"):
             dump_file.unlink()
 
-        s, out = launch_safe(f"./cyto {args}", nproc=nproc, pipe=True)
+        _, out = launch_safe(f"./cyto {args}", nproc=nproc, pipe=True)
 
         # Save output to log file
         f = open(f"run.log.{nx}", "w")
