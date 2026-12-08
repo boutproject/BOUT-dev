@@ -44,6 +44,43 @@ into the stencil and RHS. ``isUnknown(i.yp())``, for example, includes a
 neighbour on another rank and excludes a physical guard cell. Returned fields
 have zero guard cells. Communicate them before taking a spatial derivative.
 
+An alternative interface which supports existing BOUT++ differential operators 
+is the `setOperator` method. For example, to solve the system
+
+.. math::
+
+  \begin{aligned}
+  n + \Delta t B \Nabla \dot (\mathbf{b} j) &= r_n \\
+  j + \Delta t \nabla_\parallel n &= r_j
+  \end{aligned}
+
+we would use:
+
+.. code-block:: cpp
+
+    #include <bout/difops.hxx>
+    #include <bout/invert/coupledxy.hxx>
+    #include <bout/mesh.hxx>
+
+    // Inside a model method, with mesh, dt, r_n and r_j in scope.
+    auto solver = CoupledXY::create(mesh);
+
+    solver->setOperator(2, [&](CoupledXY::Fields& fields) -> CoupledXY::Fields {
+      auto& n = fields[0];
+      auto& j = fields[1];
+      mesh->communicate(n, j);
+
+      return {
+          n + dt * Div_par(j, CELL_CENTRE, "C2"),   // = r_n
+          j + dt * Grad_par(n, CELL_CENTRE, "C2"),  // = r_j
+      };
+    });
+
+    auto solution = solver->solve({r_n, r_j});
+    // solution[0] is n, solution[1] is j.
+
+If the coefficients change during a run then ``setOperator`` will need to be called again. 
+
 Physics example
 ----------------
 The purpose of this interface is to facilitate advanced preconditioning schemes,
