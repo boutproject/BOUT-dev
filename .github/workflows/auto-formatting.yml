@@ -9,10 +9,10 @@ jobs:
     if: ${{ !endsWith(github.head_ref, '-rc') }}
     runs-on: ubuntu-latest
     steps:
-      # Checkout the pull request branch, also include all history
+      # Use the exact PR head, including for forks; keep history for the base comparison
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref }}
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
       - name: "Set up Python"

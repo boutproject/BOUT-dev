@@ -50,6 +50,8 @@ GTEST_API_ int main(int argc, char** argv) {
   Array<double>::cleanup();
   Array<int>::cleanup();
   Array<bool>::cleanup();
+  // Match BoutFinalise: parser distance calculations also cache this type.
+  Array<unsigned long>::cleanup();
 
   // MPI communicator, including MPI_Finalize()
   BoutComm::cleanup();

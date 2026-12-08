@@ -13,6 +13,7 @@ using bout::generator::Context;
 // protected parseString as a public method
 class ExpressionParserSubClass : public ExpressionParser {
 public:
+  using FuzzyMatch = ExpressionParser::FuzzyMatch;
   using ExpressionParser::fuzzyFind;
   using ExpressionParser::parseString;
 };
@@ -27,6 +28,23 @@ public:
   std::vector<double> t_array = {-1., 0., 1., 5., 10., 3.14e8};
   WithQuietOutput quiet_warn{output_warn};
 };
+
+// The defaulted comparison at the pinned base compares name before distance.
+TEST_F(ExpressionParserTest, FuzzyMatchOrderingAndEquality) {
+  using Match = ExpressionParserSubClass::FuzzyMatch;
+  const Match alpha{"alpha", 9};
+  const Match beta{"beta", 0};
+  const Match alphaNear{"alpha", 2};
+  const Match alphaSame{"alpha", 9};
+
+  EXPECT_LT(alpha, beta);
+  EXPECT_GT(beta, alpha);
+  EXPECT_LT(alphaNear, alpha);
+  EXPECT_GT(alpha, alphaNear);
+  EXPECT_EQ(alpha, alphaSame);
+  EXPECT_NE(alpha, alphaNear);
+  EXPECT_NE(alpha, beta);
+}
 
 Context LegacyContext(BoutReal x, BoutReal y, BoutReal z, BoutReal t) {
   return Context().set("x", x, "y", y, "z", z, "t", t);
