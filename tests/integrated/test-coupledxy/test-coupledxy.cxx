@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
+#include <bout/boundary_region.hxx>
 #include <bout/bout.hxx>
 #include <bout/bout_types.hxx>
 #include <bout/boutexception.hxx>
