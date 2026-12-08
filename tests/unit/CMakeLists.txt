@@ -152,6 +152,11 @@ target_include_directories(
 set_target_properties(serial_tests PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(serial_tests gtest gmock bout++::bout++)
 add_test(NAME serial_tests COMMAND serial_tests --gtest_brief=1)
+# Run separately: the full suite can mask failures during allocator teardown.
+add_test(NAME serial_tests_allocator_teardown
+         COMMAND serial_tests --gtest_brief=1
+                 "--gtest_filter=ExpressionParserTest.*:RajaExecution.*"
+)
 set_target_properties(serial_tests PROPERTIES FOLDER tests/unit)
 add_dependencies(build-check-unit-tests serial_tests)
 
