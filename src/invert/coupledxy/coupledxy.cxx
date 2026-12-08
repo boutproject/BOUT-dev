@@ -53,8 +53,7 @@ struct ProbeColor {
   std::vector<std::pair<Ind2D, PetscInt>> entries; // Local row cell, global column cell
 };
 
-/// Colour the cell graph once. Fields at a cell are probed separately so the
-/// same colours work for every block size and for both AIJ and BAIJ matrices.
+/// Carry out matrix colouring on the applied operator
 std::vector<ProbeColor> makeProbes(const GlobalIndexer<Field2D>& index) {
   struct Coloring {
     Mat graph{};
@@ -124,9 +123,8 @@ std::vector<ProbeColor> makeProbes(const GlobalIndexer<Field2D>& index) {
   return probes;
 }
 
-/// PETSc objects for one system size. Unknowns are interleaved by cell:
-/// global row = (global cell index) * fields + field. Implements Matrix so the
-/// assembly callback writes straight into the PETSc matrix.
+/// PETSc objects. Implements Matrix so that assembleMatrix
+/// writes straight into the PETSc matrix
 struct PetscSystem : CoupledXY::Matrix {
   PetscSystem(const GlobalIndexer<Field2D>& index, int fields)
       : index(index), fields(fields) {}
@@ -203,8 +201,7 @@ struct PetscSystem : CoupledXY::Matrix {
         continue;
       }
       // Insert explicit zeros too: a coefficient that is zero now may be nonzero
-      // on the next setCoefs, and a changing pattern forces reallocation and a
-      // fresh symbolic factorisation.
+      // on the next setCoefs, and a changing pattern forces reallocation
       columns.at(count) = (PetscInt{global} * fields) + variable;
       values.at(count) = scale * weight;
       ++count;
@@ -220,8 +217,8 @@ struct PetscSystem : CoupledXY::Matrix {
     BOUT_DO_PETSC(MatSetValues(matrix, 1, &row, 1, &column, &scalar, ADD_VALUES));
   }
 
-  /// Put every locally owned row's diagonal in the pattern. ILU, LU, Jacobi and
-  /// SOR all reject a matrix with a structurally missing diagonal entry.
+  /// Put every locally owned row's diagonal in the pattern 
+  /// (needed for many PETSc preconditioners)
   void addDiagonalPattern() {
     BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
       for (int f = 0; f < fields; ++f) {
@@ -231,7 +228,7 @@ struct PetscSystem : CoupledXY::Matrix {
   }
 
   /// Global row of `equation` at cell i. Checks the block indices and that i is
-  /// a locally owned interior cell.
+  /// a locally owned interior cell
   PetscInt checkedRow(Ind2D i, int equation, int variable) const {
     const auto* mesh = index.getMesh();
     if (equation < 0 || equation >= fields || variable < 0 || variable >= fields
@@ -243,7 +240,7 @@ struct PetscSystem : CoupledXY::Matrix {
     return (PetscInt{index.getGlobal(i)} * fields) + equation;
   }
 
-  /// Interleave the fields in the same order for local vectors and global matrix rows.
+  /// Interleave the fields in the same order for local vectors and global matrix rows
   PetscInt localOffset(Ind2D i) const {
     return PetscInt{index.getGlobal(i) - index.getGlobalStart()} * fields;
   }
@@ -256,9 +253,7 @@ struct PetscSystem : CoupledXY::Matrix {
   KSP ksp{nullptr};
 };
 
-/// CoupledXY backed by PETSc. The GlobalIndexer numbers interior cells across
-/// all ranks; inter-processor guards hold their owner's numbers and physical
-/// guards hold -1.
+/// CoupledXY backed by PETSc
 class PetscCoupledXY : public CoupledXY {
 public:
   PetscCoupledXY(Mesh* mesh, Options* options, std::string prefix)
@@ -328,7 +323,7 @@ private:
     }
     solved = false;
     // Reuse the existing system when the number of fields is unchanged. Zeroing
-    // the entries keeps its sparsity pattern, so PETSc can reuse its storage.
+    // the entries keeps its sparsity pattern so PETSc can reuse its storage
     auto next = std::move(system);
     if (!next || next->fields != fields) {
       next = std::make_unique<PetscSystem>(index, fields);

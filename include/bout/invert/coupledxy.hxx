@@ -65,14 +65,10 @@ public:
   class Matrix {
   public:
     virtual ~Matrix() = default;
-    /// Accumulate a scaled stencil in the block A[equation, variable] at cell i.
-    /// The weights follow Direction order. Eliminate physical guard values first:
-    /// a nonzero weight on a neighbour that is not an unknown is an error.
-    /// Every neighbour that is an unknown enters the sparsity pattern, even with a
-    /// zero weight, so the pattern does not depend on the coefficient values.
+    /// Accumulate a scaled stencil in the block A[equation, variable] at cell i
     virtual void add(Ind2D i, int equation, int variable, const Stencil& weights,
                      BoutReal scale = 1.0) = 0;
-    /// Accumulate a point coupling A[equation, variable] at cell i (centre only).
+    /// Accumulate a point coupling A[equation, variable] at cell i (centre only)
     virtual void add(Ind2D i, int equation, int variable, BoutReal value) = 0;
 
   protected:
@@ -84,9 +80,6 @@ public:
   };
 
   /// Select the implementation with options["type"] (default section [coupledxy]).
-  /// PETSc settings go in the [petsc] subsection, e.g. [coupledxy:petsc], and
-  /// apply to the KSP, PC and matrix (e.g. mat_type = baij). A model may also
-  /// supply a stable prefix for native options, e.g. [petsc] wave_ksp_type.
   static std::unique_ptr<CoupledXY> create(Mesh* mesh = nullptr,
                                            Options* options = nullptr,
                                            const std::string& prefix = {});
@@ -102,10 +95,7 @@ public:
   virtual void setCoefs(int fields, const std::function<void(Matrix&)>& assemble) = 0;
   using Fields = std::vector<Field2D>;
   using Operator = std::function<Fields(Fields&)>;
-  /// Assemble a frozen linear operator by probing its five-point X-Y pattern.
-  /// The callback receives scratch fields with owned values and zero guards. It
-  /// must communicate halos, apply homogeneous boundary conditions, and return
-  /// one field per equation. It is called collectively only during assembly.
+  /// Assemble a linear operator (e.g. Div_par) by probing its five-point X-Y pattern
   virtual void setOperator(int fields, const Operator& apply) = 0;
   /// Solve with the last coefficients
   virtual std::vector<Field2D> solve(const std::vector<Field2D>& rhs) = 0;
