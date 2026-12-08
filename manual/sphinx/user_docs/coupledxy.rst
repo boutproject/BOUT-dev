@@ -36,13 +36,12 @@ stencils, thereby supporting finite difference operations in the equation system
 being solved.
 
 The stencil weights are ordered centre, x-minus, x-plus, y-minus, y-plus.
-For example, ``{2.0, -1.0, -1.0}`` adds a second difference in x. A stencil
-puts every neighbour that is an unknown into the sparsity pattern, even with
-a zero weight, so the pattern does not change between ``setCoefs`` calls;
-pass a scalar instead for a point coupling. Fold physical boundary conditions
-into the stencil and RHS. ``isUnknown(i.yp())``, for example, includes a
-neighbour on another rank and excludes a physical guard cell. Returned fields
-have zero guard cells. Communicate them before taking a spatial derivative.
+For example, ``{2.0, -1.0, -1.0}`` adds a second difference in x. Note that a 
+stencil puts every neighbour that is an unknown into the sparsity pattern, even 
+with a zero weight, so the pattern does not change between ``setCoefs`` calls. 
+Physical boundary conditions should be handled via the stencil / RHS. Note also
+that returned fields have zero guard cells, and should be communicated before 
+taking a spatial derivative.
 
 An alternative interface which supports existing BOUT++ differential operators 
 is the `setOperator` method. For example, to solve the system
@@ -50,11 +49,11 @@ is the `setOperator` method. For example, to solve the system
 .. math::
 
   \begin{aligned}
-  n + \Delta t B \Nabla \dot (\mathbf{b} j) &= r_n \\
-  j + \Delta t \nabla_\parallel n &= r_j
+  n + \Delta t \nabla \cdot \left( \mathbf{b} f \right) &= r_n \\
+  f + \Delta t \nabla_\parallel n &= r_f
   \end{aligned}
 
-we would use:
+for variables :math:`n` and :math:`f` we would use:
 
 .. code-block:: cpp
 
@@ -62,22 +61,22 @@ we would use:
     #include <bout/invert/coupledxy.hxx>
     #include <bout/mesh.hxx>
 
-    // Inside a model method, with mesh, dt, r_n and r_j in scope.
+    // Inside a model method, with mesh, dt, r_n and r_f in scope.
     auto solver = CoupledXY::create(mesh);
 
     solver->setOperator(2, [&](CoupledXY::Fields& fields) -> CoupledXY::Fields {
       auto& n = fields[0];
-      auto& j = fields[1];
-      mesh->communicate(n, j);
+      auto& f = fields[1];
+      mesh->communicate(n, f);
 
       return {
-          n + dt * Div_par(j, CELL_CENTRE, "C2"),   // = r_n
-          j + dt * Grad_par(n, CELL_CENTRE, "C2"),  // = r_j
+          n + dt * Div_par(f, CELL_CENTRE, "C2"),   // = r_n
+          f + dt * Grad_par(n, CELL_CENTRE, "C2"),  // = r_f
       };
     });
 
-    auto solution = solver->solve({r_n, r_j});
-    // solution[0] is n, solution[1] is j.
+    auto solution = solver->solve({r_n, r_f});
+    // solution[0] is n, solution[1] is f.
 
 If the coefficients change during a run then ``setOperator`` will need to be called again. 
 
@@ -120,13 +119,12 @@ reduce the number of iterations required for convergence of the complete linear 
 Solver options
 --------------
 
-Call ``solve`` again for a new RHS and ``setCoefs`` when the operator
-changes. The PETSc backend reads its settings from the ``[petsc]``
+The PETSc backend reads its settings from the ``[petsc]``
 subsection of the options passed to ``create`` (``[coupledxy:petsc]`` by
-default). They apply to the KSP, the preconditioner and the matrix. The
-fields are interleaved with the PETSc block size set to the number of fields,
-so ``mat_type = baij`` gives a point-block ILU and ``pc_type = fieldsplit``
-splits by field. ``solve`` throws if the Krylov solver fails. For an inexact
-solve inside a preconditioner, set ``accept_iteration_limit = true`` in
-``[coupledxy]`` to return the last iterate when the solver reaches
+default). They apply to the KSP, the preconditioner and the matrix. 
+
+By default ``solve`` throws if the Krylov solver fails. In some circumstances 
+a failed solve may be acceptable, e.g. an inexact solve inside a preconditioner. 
+In this situation set ``accept_iteration_limit = true`` in
+``[coupledxy]`` to return the last iteration when the solver reaches
 ``ksp_max_it``, then check ``relativeResidual()`` if needed.
