@@ -100,6 +100,13 @@ public:
   virtual bool isUnknown(Ind2D i) const = 0;
   /// Replace all coefficients
   virtual void setCoefs(int fields, const std::function<void(Matrix&)>& assemble) = 0;
+  using Fields = std::vector<Field2D>;
+  using Operator = std::function<Fields(Fields&)>;
+  /// Assemble a frozen linear operator by probing its five-point X-Y pattern.
+  /// The callback receives scratch fields with owned values and zero guards. It
+  /// must communicate halos, apply homogeneous boundary conditions, and return
+  /// one field per equation. It is called collectively only during assembly.
+  virtual void setOperator(int fields, const Operator& apply) = 0;
   /// Solve with the last coefficients
   virtual std::vector<Field2D> solve(const std::vector<Field2D>& rhs) = 0;
   virtual BoutReal relativeResidual() const = 0;

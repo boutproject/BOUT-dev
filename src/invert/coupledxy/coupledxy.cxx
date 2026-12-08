@@ -18,6 +18,7 @@
 #include <bout/petsc_interface.hxx>
 #include <bout/petsclib.hxx>
 #include <bout/region.hxx>
+#include <bout/sys/timer.hxx>
 
 #include <algorithm>
 #include <array>
@@ -28,6 +29,101 @@
 #include <vector>
 
 namespace {
+/// Propagate a local failure before any rank enters the next collective.
+template <typename Function>
+void collectively(const Function& function) {
+  std::exception_ptr error;
+  try {
+    function();
+  } catch (...) {
+    error = std::current_exception();
+  }
+  int failed = error ? 1 : 0;
+  MPI_Allreduce(MPI_IN_PLACE, &failed, 1, MPI_INT, MPI_MAX, BoutComm::get());
+  if (failed) {
+    if (error) {
+      std::rethrow_exception(error);
+    }
+    throw BoutException("CoupledXY assembly failed on another rank");
+  }
+}
+
+struct ProbeColor {
+  std::vector<Ind2D> seeds;                        // Owned cells set to one in this probe
+  std::vector<std::pair<Ind2D, PetscInt>> entries; // Local row cell, global column cell
+};
+
+/// Colour the cell graph once. Fields at a cell are probed separately so the
+/// same colours work for every block size and for both AIJ and BAIJ matrices.
+std::vector<ProbeColor> makeProbes(const GlobalIndexer<Field2D>& index) {
+  struct Coloring {
+    Mat graph{};
+    MatColoring algorithm{};
+    ISColoring result{};
+    Coloring() = default;
+    Coloring(const Coloring&) = delete;
+    Coloring& operator=(const Coloring&) = delete;
+    Coloring(Coloring&&) = delete;
+    Coloring& operator=(Coloring&&) = delete;
+    ~Coloring() {
+      ISColoringDestroy(&result);
+      MatColoringDestroy(&algorithm);
+      MatDestroy(&graph);
+    }
+  } coloring;
+
+  const PetscInt size = index.size();
+  BOUT_DO_PETSC(MatCreateAIJ(BoutComm::get(), size, size, PETSC_DETERMINE,
+                             PETSC_DETERMINE, std::min<PetscInt>(5, size), nullptr, 5,
+                             nullptr, &coloring.graph));
+  BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
+    for (const auto j : CoupledXY::points(i)) {
+      if (index.getGlobal(j) >= 0) {
+        BOUT_DO_PETSC(MatSetValue(coloring.graph, index.getGlobal(i), index.getGlobal(j),
+                                  1.0, INSERT_VALUES));
+      }
+    }
+  }
+  BOUT_DO_PETSC(MatAssemblyBegin(coloring.graph, MAT_FINAL_ASSEMBLY));
+  BOUT_DO_PETSC(MatAssemblyEnd(coloring.graph, MAT_FINAL_ASSEMBLY));
+  BOUT_DO_PETSC(MatColoringCreate(coloring.graph, &coloring.algorithm));
+  BOUT_DO_PETSC(MatColoringSetType(coloring.algorithm, MATCOLORINGGREEDY));
+  BOUT_DO_PETSC(MatColoringSetDistance(coloring.algorithm, 2));
+  BOUT_DO_PETSC(MatColoringApply(coloring.algorithm, &coloring.result));
+  const ISColoringValue* owned{nullptr};
+  PetscInt count{0};
+  BOUT_DO_PETSC(ISColoringGetColors(coloring.result, nullptr, &count, &owned));
+  std::vector<ProbeColor> probes(count);
+  Field2D colors{-1., index.getMesh()};
+  BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
+    const auto color = owned[index.getGlobal(i) - index.getGlobalStart()];
+    colors[i] = color;
+    probes[color].seeds.push_back(i);
+  }
+  index.getMesh()->communicate(colors);
+
+  collectively([&] {
+    BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
+      for (const auto j : CoupledXY::points(i)) {
+        const auto column = index.getGlobal(j);
+        if (column < 0) {
+          continue;
+        }
+        auto& entries = probes.at(static_cast<int>(colors[j])).entries;
+        if (!entries.empty() && entries.back().first == i) {
+          // Periodic neighbours can name the same unknown twice.
+          if (entries.back().second != column) {
+            throw BoutException("CoupledXY: overlapping columns in a probe");
+          }
+        } else {
+          entries.emplace_back(i, column);
+        }
+      }
+    }
+  });
+  return probes;
+}
+
 /// PETSc objects for one system size. Unknowns are interleaved by cell:
 /// global row = (global cell index) * fields + field. Implements Matrix so the
 /// assembly callback writes straight into the PETSc matrix.
@@ -177,6 +273,56 @@ public:
   bool isUnknown(Ind2D i) const override { return index.getGlobal(i) >= 0; }
 
   void setCoefs(int fields, const std::function<void(Matrix&)>& assemble) override {
+    assembleMatrix(fields, assemble);
+  }
+
+  void setOperator(int fields, const Operator& apply) override {
+    assembleMatrix(fields, [&](PetscSystem& next) {
+      if (probes.empty()) {
+        probes = makeProbes(index);
+      }
+      std::vector<PetscInt> rows(fields);
+      std::vector<PetscScalar> values(fields);
+      for (const auto& color : probes) {
+        for (int variable = 0; variable < fields; ++variable) {
+          collectively([&] {
+            Fields input;
+            for (int f = 0; f < fields; ++f) {
+              input.emplace_back(0., index.getMesh());
+            }
+            for (const auto i : color.seeds) {
+              input[variable][i] = 1.;
+            }
+            auto output = apply(input);
+            if (static_cast<int>(output.size()) != fields) {
+              throw BoutException("CoupledXY: expected {} operator outputs", fields);
+            }
+            for (const auto& f : output) {
+              if (!f.isAllocated() || f.getMesh() != index.getMesh()
+                  || f.getLocation() != CELL_CENTRE) {
+                throw BoutException(
+                    "CoupledXY requires cell-centred outputs on its mesh");
+              }
+            }
+            for (const auto& [i, cell] : color.entries) {
+              const PetscInt col = (cell * fields) + variable;
+              for (int f = 0; f < fields; ++f) {
+                rows[f] = (PetscInt{index.getGlobal(i)} * fields) + f;
+                values[f] = output[f][i];
+              }
+              BOUT_DO_PETSC(MatSetValues(next.matrix, fields, rows.data(), 1, &col,
+                                         values.data(), ADD_VALUES));
+            }
+          });
+        }
+      }
+    });
+  }
+
+private:
+  template <typename Assemble>
+  void assembleMatrix(int fields, const Assemble& assemble) {
+    const Timer timer("coupledxy_assemble");
     if (fields < 1) {
       throw BoutException("CoupledXY requires at least one field");
     }
@@ -189,23 +335,10 @@ public:
       next->initialise(lib);
     }
     BOUT_DO_PETSC(MatZeroEntries(next->matrix));
-    // A bad boundary coefficient may occur on only one rank. All ranks must
-    // leave assembly together before entering the collective PETSc calls.
-    std::exception_ptr error;
-    try {
+    collectively([&] {
       next->addDiagonalPattern();
       assemble(*next);
-    } catch (...) {
-      error = std::current_exception();
-    }
-    int failed = error ? 1 : 0;
-    MPI_Allreduce(MPI_IN_PLACE, &failed, 1, MPI_INT, MPI_MAX, BoutComm::get());
-    if (failed != 0) {
-      if (error) {
-        std::rethrow_exception(error);
-      }
-      throw BoutException("CoupledXY coefficient assembly failed on another rank");
-    }
+    });
     // By default the preconditioner is rebuilt from the new values at the next solve
     BOUT_DO_PETSC(MatAssemblyBegin(next->matrix, MAT_FINAL_ASSEMBLY));
     BOUT_DO_PETSC(MatAssemblyEnd(next->matrix, MAT_FINAL_ASSEMBLY));
@@ -213,7 +346,9 @@ public:
     system = std::move(next);
   }
 
+public:
   std::vector<Field2D> solve(const std::vector<Field2D>& rhs) override {
+    const Timer timer("coupledxy_solve");
     if (!system || static_cast<int>(rhs.size()) != system->fields) {
       throw BoutException("CoupledXY: supply one RHS per field after calling setCoefs");
     }
@@ -276,6 +411,7 @@ public:
 private:
   PetscLib lib;
   GlobalIndexer<Field2D> index;
+  std::vector<ProbeColor> probes;
   const bool accept_iteration_limit;
   std::unique_ptr<PetscSystem> system;
   bool solved{false};
