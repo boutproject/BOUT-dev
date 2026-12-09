@@ -153,11 +153,11 @@ where $\mathcal{K}$ is the curvature operator which has units of $1/\left(L^2B\r
 This is normalised using a typical number density $\overline{n}$, and assuming that the mass density is constant
 $\rho = \overline{n}M_i$.
 \[
-\overline{n}M_i\omega_{ci}^2\frac{d\hat{\omega}}{d\hat{t}} = \frac{\overline{B}}{\rho_s}\hat{B}^2\hat{\nabla}_{||}^2\frac{J_{||}}{\hat{B}} - \frac{\hat{B}}{\rho_s^2}\hat{\mathcal{K}}\left(p_e\right)
+\overline{n}M_i\omega_{ci}^2\frac{d\hat{\omega}}{d\hat{t}} = \frac{\overline{B}}{\rho_s}\hat{B}^2\hat{\nabla}_{||}\frac{J_{||}}{\hat{B}} - \frac{\hat{B}}{\rho_s^2}\hat{\mathcal{K}}\left(p_e\right)
 \]
 re-aranging:
 \[
-\frac{d\hat{\omega}}{d\hat{t}} = \frac{1}{e\overline{n}C_s}\hat{B}^2\hat{\nabla}_{||}^2\frac{J_{||}}{\hat{B}} - \frac{\hat{B}}{\overline{n}\overline{T}e}\hat{\mathcal{K}}\left(p_e\right)
+\frac{d\hat{\omega}}{d\hat{t}} = \frac{1}{e\overline{n}C_s}\hat{B}^2\hat{\nabla}_{||}\frac{J_{||}}{\hat{B}} - \frac{\hat{B}}{\overline{n}\overline{T}e}\hat{\mathcal{K}}\left(p_e\right)
 \]
 
 The parallel current and pressure are therefore normalised as
@@ -170,7 +170,7 @@ whilst the curvature operator is normalised as
 \]
 to give a normalised equation
 \[
-\frac{d\hat{\omega}}{d\hat{t}} = \hat{B}^2\hat{\nabla}_{||}^2\frac{\hat{J}_{||}}{\hat{B}} - \hat{B}\hat{\mathcal{K}}\left(\hat{p}_e\right)
+\frac{d\hat{\omega}}{d\hat{t}} = \hat{B}^2\hat{\nabla}_{||}\frac{\hat{J}_{||}}{\hat{B}} - \hat{B}\hat{\mathcal{K}}\left(\hat{p}_e\right)
 \]
 
 The parallel vector potential $A_{||}$ is related to the perturbed current by
@@ -226,7 +226,7 @@ Finally, the pressure equation normalises to give
 
 The normalised equations are
 \begin{align}
-\frac{d\hat{\omega}}{d\hat{t}} &= \hat{B}^2\hat{\nabla}_{||}^2\frac{\hat{J}_{||}}{\hat{B}} - \hat{B}\hat{\mathcal{K}}\left(\hat{p}_e\right) \\
+\frac{d\hat{\omega}}{d\hat{t}} &= \hat{B}^2\hat{\nabla}_{||}\frac{\hat{J}_{||}}{\hat{B}} - \hat{B}\hat{\mathcal{K}}\left(\hat{p}_e\right) \\
 \beta\deriv{\hat{\apar}}{\hat{t}} + \mu\frac{d\hat{J}_{||}}{d\hat{t}} &= \hat{\nabla}_{||}\left(\hat{p}_e - \hat{\phi}\right) - \hat{\eta}\hat{J}_{||} \\
 \frac{d\hat{u}_{||}}{d\hat{t}} &= -\hat{\nabla}_{||}\hat{p}_e + \hat{\mu}_{||}\hat{\nabla}_{||}^2\hat{u}_{||} \\
 \frac{d}{d\hat{t}}\left(\hat{p}_{e0} + \hat{p}_e\right) &= \left(\hat{p}_{e0} + \hat{p}_e\right)\left[ \hat{\mathcal{K}}\left(\hat{\phi} - \hat{p}_e\right) + \hat{B}\hat{\nabla}_{||}\left(\frac{\hat{J}_{||} - \hat{u}_{||}}{\hat{B}}\right)\right]
