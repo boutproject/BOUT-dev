@@ -36,14 +36,14 @@ stencils, thereby supporting finite difference operations in the equation system
 being solved.
 
 The stencil weights are ordered centre, x-minus, x-plus, y-minus, y-plus.
-For example, ``{2.0, -1.0, -1.0}`` adds a second difference in x. Note that a 
-stencil puts every neighbour that is an unknown into the sparsity pattern, even 
-with a zero weight, so the pattern does not change between ``setCoefs`` calls. 
+For example, ``{2.0, -1.0, -1.0}`` adds a second difference in x. Note that a
+stencil puts every neighbour that is an unknown into the sparsity pattern, even
+with a zero weight, so the pattern does not change between ``setCoefs`` calls.
 Physical boundary conditions should be handled via the stencil / RHS. Note also
-that returned fields have zero guard cells, and should be communicated before 
+that returned fields have zero guard cells, and should be communicated before
 taking a spatial derivative.
 
-An alternative interface which supports existing BOUT++ differential operators 
+An alternative interface which supports existing BOUT++ differential operators
 is the `setOperator` method. For example, to solve the system
 
 .. math::
@@ -78,7 +78,7 @@ for variables :math:`n` and :math:`f` we would use:
     auto solution = solver->solve({r_n, r_f});
     // solution[0] is n, solution[1] is f.
 
-If the coefficients change during a run then ``setOperator`` will need to be called again. 
+If the coefficients change during a run then ``setOperator`` will need to be called again.
 
 Physics example
 ----------------
@@ -121,10 +121,10 @@ Solver options
 
 The PETSc backend reads its settings from the ``[petsc]``
 subsection of the options passed to ``create`` (``[coupledxy:petsc]`` by
-default). They apply to the KSP, the preconditioner and the matrix. 
+default). They apply to the KSP, the preconditioner and the matrix.
 
-By default ``solve`` throws if the Krylov solver fails. In some circumstances 
-a failed solve may be acceptable, e.g. an inexact solve inside a preconditioner. 
+By default ``solve`` throws if the Krylov solver fails. In some circumstances
+a failed solve may be acceptable, e.g. an inexact solve inside a preconditioner.
 In this situation set ``accept_iteration_limit = true`` in
 ``[coupledxy]`` to return the last iteration when the solver reaches
 ``ksp_max_it``, then check ``relativeResidual()`` if needed.
