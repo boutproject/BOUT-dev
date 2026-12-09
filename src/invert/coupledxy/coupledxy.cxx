@@ -217,7 +217,7 @@ struct PetscSystem : CoupledXY::Matrix {
     BOUT_DO_PETSC(MatSetValues(matrix, 1, &row, 1, &column, &scalar, ADD_VALUES));
   }
 
-  /// Put every locally owned row's diagonal in the pattern 
+  /// Put every locally owned row's diagonal in the pattern
   /// (needed for many PETSc preconditioners)
   void addDiagonalPattern() {
     BOUT_FOR_SERIAL(i, index.getRegionNobndry()) {
