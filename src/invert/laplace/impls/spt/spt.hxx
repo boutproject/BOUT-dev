@@ -53,6 +53,7 @@ const RegisterUnavailableLaplace
 #define BOUT_SPT_H
 
 #include <bout/dcomplex.hxx>
+#include <bout/fft.hxx>
 #include <bout/mesh.hxx>
 #include <bout/options.hxx>
 #include <bout/utils.hxx>
@@ -146,7 +147,7 @@ private:
   SPT_data slicedata;      // Used to solve for a single FieldPerp
   Array<SPT_data> alldata; // Used to solve a Field3D
 
-  Array<dcomplex> dc1d; ///< 1D in Z for taking FFTs
+  bout::fft::SinglePlanZ dc1d; ///< 1D in Z for taking FFTs
 
   void tridagForward(dcomplex* a, dcomplex* b, dcomplex* c, dcomplex* r, dcomplex* u,
                      int n, dcomplex* gam, dcomplex& bet, dcomplex& um,
