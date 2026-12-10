@@ -36,6 +36,7 @@
 #include "bout/monitor.hxx"
 #include "bout/msg_stack.hxx"
 #include "bout/options.hxx"
+#include "bout/options_io.hxx"
 #include "bout/output.hxx"
 #include "bout/region.hxx"
 #include "bout/solver.hxx"
@@ -55,6 +56,7 @@
 #include <iterator>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -1601,14 +1603,14 @@ bool Solver::hasJacobian() { return model->hasJacobian(); }
 int Solver::runJacobian(BoutReal time) { return model->runJacobian(time); }
 
 /// enable tracking of rhs evolution
-void Solver::enable_tracking(std::shared_ptr<Options> debug_ptr) {
+void Solver::enable_tracking(const std::shared_ptr<Options>& debug_ptr) {
   for (auto& f : f3d) {
     f.F_var->enableTracking(fmt::format("ddt_{:s}", f.name), debug_ptr);
   }
 }
 
 /// save tracked data and disable tracking
-void Solver::save_tracking_file(std::shared_ptr<Options> debug_ptr,
+void Solver::save_tracking_file(const std::shared_ptr<Options>& debug_ptr,
                                 std::optional<int> filename_counter) {
   auto& debug = *debug_ptr;
   Mesh* mesh = nullptr;
@@ -1633,7 +1635,7 @@ void Solver::save_tracking_file(std::shared_ptr<Options> debug_ptr,
 void Solver::save_tracking_history() {
   ASSERT1(current_tracking != nullptr);
   auto& debug = *current_tracking;
-  Mesh* mesh = nullptr;
+  const Mesh* mesh = nullptr;
   for (auto& f : f3d) {
     saveParallel(debug, f.name, *f.var);
     auto tmp = *f.F_var;

@@ -25,6 +25,7 @@
  **************************************************************************/
 
 #include "bout/build_defines.hxx"
+#include <memory>
 
 #if BOUT_HAS_PVODE
 

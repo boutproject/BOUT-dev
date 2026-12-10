@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <queue>
 #include <vector>
 
@@ -567,9 +568,9 @@ protected:
   int run_diffusive(BoutReal t, bool linear = false);
 
   /// enable tracking of rhs evolution
-  void enable_tracking(std::shared_ptr<Options> debug);
+  void enable_tracking(const std::shared_ptr<Options>& debug);
   /// save tracked data to file and disable tracking
-  void save_tracking_file(std::shared_ptr<Options> debug,
+  void save_tracking_file(const std::shared_ptr<Options>& debug,
                           std::optional<int> filename_counter = {});
   /// save tracked data to queue and disable tracking
   void save_tracking_history();

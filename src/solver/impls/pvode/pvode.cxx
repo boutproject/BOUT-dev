@@ -384,7 +384,7 @@ void PvodeSolver::add_tracking_post(std::shared_ptr<Options> tracking) {
     output_warn.write("add_tracking_post is currently only supported for Field3Ds");
     return;
   }
-  BoutReal* udata;
+  BoutReal* udata = nullptr;
   udata = N_VDATA(u);
   load_vars(udata);
   using namespace std::string_literals;
