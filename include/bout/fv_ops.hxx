@@ -201,17 +201,24 @@ Field3D Div_a_Grad_perp_limit(const Field3D& a, const Field3D& g, const Field3D&
 /// part; see Cross for how the latter is computed.
 class Div_a_Grad_perp_FCI {
 public:
-  /// How the cross-derivative (non-orthogonal) part of the face fluxes is computed:
-  /// - centred: second-order average. Not monotone on skewed cells, so it can
-  ///   drain local minima.
-  /// - limited: smooth van Albada limiting at sharp extrema, relative to the cell
-  ///   value, so it cannot empty a starved cell. Intended for positive fields
-  ///   (density, temperature, pressure); not for signed fields such as a velocity,
-  ///   where the tolerance vanishes at zero.
+  /// How the cross-derivative (non-orthogonal) part of the face fluxes is computed.
+  ///
+  /// - centred(): second-order centred average (default, previous behaviour).
+  ///   Not monotone on strongly skewed cells, so it can drain local minima.
+  /// - limited(rel_eps): smooth van Albada limiting at sharp extrema, where the
+  ///   opposite-sign differences exceed about rel_eps times the cell value.
+  ///   A starved cell cannot be emptied by the cross term; conservation is kept.
+  ///   Where the limiter acts the cross term is dropped, so the operator is only
+  ///   first order at sharp extrema. Smaller rel_eps limits more (more monotone,
+  ///   less accurate). The result depends on a constant offset of the field.
+  ///   Only for positive fields (density, temperature, pressure), not for signed
+  ///   fields such as a velocity.
   class Cross {
   public:
+    /// Centred cross term (default, previous behaviour)
     static Cross centred() { return Cross(false, 0.0); }
-    /// @param[in] rel_eps  Relative tolerance, must be > 0
+    // Limited cross term for positive fields
+    /// @param[in] rel_eps  Relative tolerance of the limiter, must be > 0
     static Cross limited(BoutReal rel_eps = 0.1);
 
     bool isLimited() const { return is_limited; }
