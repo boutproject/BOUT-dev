@@ -49,8 +49,8 @@ namespace {
 // Laplacian on a uniform grid sheared by 45 degrees (R = x + z, Z = z):
 //   Lap f = 2 f_xx - 2 f_xz + f_zz
 // The cross differences are averages over two cells, so XZ = ZX = -1/2.
-+ template <int NZ>
-    + class DivAGradPerpFCIFixture:public FakeMeshFixture_tmpl<7, 3, NZ> {
+template <int NZ>
+class DivAGradPerpFCIFixture : public FakeMeshFixture_tmpl<7, 3, NZ> {
 
 public:
   using Cross = FV::Div_a_Grad_perp_FCI::Cross;
