@@ -730,9 +730,13 @@ namespace {
 /// ~(a+b)/2 for same-sign or tiny a, b; -> 0 when a, b have opposite signs (|a*b| >> e2).
 /// e2 = (rel_eps * typical magnitude)^2 sets the width of the smooth transition.
 inline BoutReal vanAlbada(BoutReal a, BoutReal b, BoutReal e2) {
+  const BoutReal denom = SQ(a) + SQ(b) + (2.0 * e2);
+  if (denom == 0.0) {
+    return 0.0;
+  }
+  // e2 == 0 (empty cell) gives a sharp switch; 1e-150 only avoids 0/0
   const BoutReal clip = 1.0 / (1.0 + SQ(std::min(a * b, 0.0) / (e2 + 1e-150)));
-  return clip * ((SQ(b) + e2) * a + (SQ(a) + e2) * b)
-         / (SQ(a) + SQ(b) + 2.0 * e2 + 1e-30);
+  return clip * (((SQ(b) + e2) * a) + ((SQ(a) + e2) * b)) / denom;
 }
 
 /// Limited cross difference at a face from the transverse 3-point stencils of the two
