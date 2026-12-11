@@ -205,6 +205,8 @@ Field3D Div_a_Grad_perp_limit(const Field3D& a, const Field3D& g, const Field3D&
 ///                          Already includes area factor * flux
 ///                          This field is optional
 /// @param[in]  upwinding    Use upwinding to to calculate the fluxes
+/// @param[in]  cross        Treatment of the cross-derivative part of the fluxes,
+///                          see Cross. Default: Cross::centred()
 
 class Div_a_Grad_perp_FCI {
 
