@@ -873,14 +873,13 @@ Field3D Div_a_Grad_perp_FCI::operator()(const Field3D& a, const Field3D& f,
   } else {
     BOUT_FOR(i, f.getRegion("RGN_dapg_fv_xbndry")) {
       (*flow_xlow)[i.xp()] = xflux<upwinding, limited>(a, f, i, rel_eps2);
-      ;
     }
     BOUT_FOR(i, f.getRegion("RGN_NOBNDRY")) {
       (*flow_xlow)[i.xp()] = xflux<upwinding, limited>(a, f, i, rel_eps2);
       (*flow_zlow)[i.zp()] = zflux<upwinding, limited>(a, f, i, rel_eps2);
     }
     BOUT_FOR(i, f.getRegion("RGN_NOBNDRY")) {
-      result[i] = result[i] =
+      result[i] =
           (*flow_xlow)[i] - (*flow_xlow)[i.xp()] + (*flow_zlow)[i] - (*flow_zlow)[i.zp()];
     }
   }
