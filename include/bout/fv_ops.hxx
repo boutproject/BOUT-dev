@@ -207,6 +207,8 @@ Field3D Div_a_Grad_perp_limit(const Field3D& a, const Field3D& g, const Field3D&
 /// @param[in]  upwinding    Use upwinding to to calculate the fluxes
 
 class Div_a_Grad_perp_FCI {
+
+public:
   /// How the cross-derivative (non-orthogonal) part of the face fluxes is computed:
   /// - centred: second-order average. Not monotone on skewed cells, so it can
   ///   drain local minima.
@@ -216,12 +218,9 @@ class Div_a_Grad_perp_FCI {
   ///   where the tolerance vanishes at zero.
   enum class Cross { centred, limited };
 
-public:
   Field3D operator()(const Field3D& a, const Field3D& f, Field3D& low_xlow,
                      Field3D& flow_zlow, bool upwinding,
                      Cross cross = Cross::centred) const;
-
-  Field3D operator()(const Field3D& a, const Field3D& f, bool upwinding) const;
 
   Field3D operator()(const Field3D& a, const Field3D& f, bool upwinding,
                      Cross cross = Cross::centred) const;
