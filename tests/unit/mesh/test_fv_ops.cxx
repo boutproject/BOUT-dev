@@ -1,6 +1,3 @@
-#include "gtest/gtest.h"
-#include <cmath>
-
 #include "bout/bout_types.hxx"
 #include "bout/boutexception.hxx"
 #include "bout/build_defines.hxx"
@@ -14,6 +11,10 @@
 #include "bout/mesh.hxx"
 #include "bout/region.hxx"
 #include "bout/utils.hxx"
+#include "gtest/gtest.h"
+#include <algorithm>
+#include <cmath>
+#include <memory>
 
 #include "fake_mesh.hxx"
 #include "fake_mesh_fixture.hxx"
@@ -42,6 +43,124 @@ TEST_F(FVOpsTest, Div_a_Grad_perp_FCI_coeffs) {
 }
 
 namespace {
+
+// 5x5 interior cells in X-Z, one Y cell, with the coefficients of the Laplacian
+// on a uniform grid sheared by 45 degrees (R = x + z, Z = z):
+//   Lap f = 2 f_xx - 2 f_xz + f_zz
+// The cross differences are averages over two cells, so XZ = ZX = -1/2.
+class DivAGradPerpFCITest : public FakeMeshFixture_tmpl<7, 3, 5> {
+public:
+  using Cross = FV::Div_a_Grad_perp_FCI::Cross;
+
+  void SetUp() override {
+    static_cast<FakeMesh*>(mesh)->setGridDataSource(
+        new FakeGridDataSource({{"dagp_fv_XX", 2.0},
+                                {"dagp_fv_XZ", -0.5},
+                                {"dagp_fv_ZX", -0.5},
+                                {"dagp_fv_ZZ", 1.0},
+                                {"dagp_fv_volume", 1.0}}));
+    op = FV::Div_a_Grad_perp_FCI::create(mesh, 1);
+  }
+
+  // A local minimum `centre` at (3, 1, 2), with its face neighbours at 1 and the
+  // two corners that the centred cross term weights negatively at 10
+  static Field3D minimum(BoutReal centre) {
+    Field3D f{1.0};
+    f.allocate();
+    f(3, 1, 2) = centre;
+    f(4, 1, 3) = 10.0;
+    f(2, 1, 1) = 10.0;
+    return f;
+  }
+  std::shared_ptr<FV::Div_a_Grad_perp_FCI> op;
+  const Field3D a{1.0};
+};
+
+TEST_F(DivAGradPerpFCITest, CentredIsDefault) {
+  const auto f = minimum(0.5);
+  for (const bool upwinding : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "upwinding=" << upwinding);
+    Field3D flow_x_default, flow_z_default, flow_x_centred, flow_z_centred;
+    const auto result_default = (*op)(a, f, upwinding);
+    const auto result_centred = (*op)(a, f, upwinding, Cross::centred());
+    const auto result_default_flows =
+        (*op)(a, f, flow_x_default, flow_z_default, upwinding);
+    const auto result_centred_flows =
+        (*op)(a, f, flow_x_centred, flow_z_centred, upwinding, Cross::centred());
+    BOUT_FOR_SERIAL(i, f.getRegion("RGN_NOBNDRY")) {
+      EXPECT_EQ(result_default[i], result_centred[i]);
+      EXPECT_EQ(result_default_flows[i], result_centred_flows[i]);
+      EXPECT_EQ(flow_x_default[i], flow_x_centred[i]);
+      EXPECT_EQ(flow_z_default[i], flow_z_centred[i]);
+    }
+  }
+}
+
+TEST_F(DivAGradPerpFCITest, CentredDrainsMinimumLimitedDoesNot) {
+  const auto f = minimum(1e-3);
+  // Normal part 2*2*(1 - c) + 2*(1 - c), cross part -0.5*(10 + 10 - 1 - 1)
+  EXPECT_NEAR((*op)(a, f, false, Cross::centred())(3, 1, 2), -3.006, 1e-12);
+  for (const BoutReal rel_eps : {0.01, 0.1, 1.0}) {
+    SCOPED_TRACE(::testing::Message() << "rel_eps=" << rel_eps);
+    for (const bool upwinding : {false, true}) {
+      EXPECT_GT((*op)(a, f, upwinding, Cross::limited(rel_eps))(3, 1, 2), 0.0);
+    }
+  }
+}
+
+TEST_F(DivAGradPerpFCITest, LimitedHasNoCrossFluxIntoEmptyCell) {
+  const auto f = minimum(0.0);
+  // Only the normal part remains: 2*2*1 + 2*1
+  EXPECT_DOUBLE_EQ((*op)(a, f, false, Cross::limited())(3, 1, 2), 6.0);
+}
+
+TEST_F(DivAGradPerpFCITest, LimitedIsConservative) {
+  // Constant near the X boundaries, so that no flux leaves the domain
+  auto f = minimum(1e-3);
+  f(3, 1, 0) = 0.3;
+  f(3, 1, 4) = 4.0;
+  for (const bool upwinding : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "upwinding=" << upwinding);
+    Field3D flow_x, flow_z;
+    const auto result = (*op)(a, f, flow_x, flow_z, upwinding, Cross::limited());
+    BoutReal integral = 0.0, magnitude = 0.0;
+    BOUT_FOR_SERIAL(i, result.getRegion("RGN_NOBNDRY")) {
+      integral += result[i];
+      magnitude += std::abs(result[i]);
+      // With unit volume the result is the difference of the returned flows.
+      // These are only set inside RGN_NOBNDRY, so skip the last X cell.
+      if (i.x() < mesh->xend) {
+        EXPECT_NEAR(result[i], flow_x[i] - flow_x[i.xp()] + flow_z[i] - flow_z[i.zp()],
+                    1e-12);
+      }
+    }
+    EXPECT_GT(magnitude, 1.0);
+    EXPECT_NEAR(integral, 0.0, 1e-12 * magnitude);
+  }
+}
+
+TEST_F(DivAGradPerpFCITest, LimitedMatchesCentredForSmoothPositiveField) {
+  Field3D f{0.0};
+  BOUT_FOR_SERIAL(i, f.getRegion("RGN_ALL")) {
+    f[i] = 10.0 + (0.01 * sin(TWOPI * (i.z() + (0.5 * i.x())) / 5.0));
+  }
+  const auto centred = (*op)(a, f, false, Cross::centred());
+  const auto limited = (*op)(a, f, false, Cross::limited());
+  BoutReal maximum = 0.0;
+  BOUT_FOR_SERIAL(i, centred.getRegion("RGN_NOBNDRY")) {
+    maximum = std::max(maximum, std::abs(centred[i]));
+  }
+  EXPECT_GT(maximum, 0.005);
+  BOUT_FOR_SERIAL(i, centred.getRegion("RGN_NOBNDRY")) {
+    EXPECT_NEAR(limited[i], centred[i], 1e-3 * maximum);
+  }
+}
+
+TEST_F(DivAGradPerpFCITest, LimitedNeedsPositiveTolerance) {
+  EXPECT_THROW(Cross::limited(0.0), BoutException);
+  EXPECT_THROW(Cross::limited(-0.1), BoutException);
+  EXPECT_NO_THROW(Cross::limited(0.3));
+}
 
 template <int NY, int MYG>
 struct PerpGrid {
