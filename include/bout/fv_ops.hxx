@@ -207,16 +207,31 @@ Field3D Div_a_Grad_perp_limit(const Field3D& a, const Field3D& g, const Field3D&
 /// @param[in]  upwinding    Use upwinding to to calculate the fluxes
 
 class Div_a_Grad_perp_FCI {
+  /// How the cross-derivative (non-orthogonal) part of the face fluxes is computed:
+  /// - centred: second-order average. Not monotone on skewed cells, so it can
+  ///   drain local minima.
+  /// - limited: smooth van Albada limiting at sharp extrema, relative to the cell
+  ///   value, so it cannot empty a starved cell. Intended for positive fields
+  ///   (density, temperature, pressure); not for signed fields such as a velocity,
+  ///   where the tolerance vanishes at zero.
+  enum class Cross { centred, limited };
+
 public:
   Field3D operator()(const Field3D& a, const Field3D& f, Field3D& low_xlow,
-                     Field3D& flow_zlow, bool upwinding) const;
+                     Field3D& flow_zlow, bool upwinding,
+                     Cross cross = Cross::centred) const;
+
   Field3D operator()(const Field3D& a, const Field3D& f, bool upwinding) const;
+
+  Field3D operator()(const Field3D& a, const Field3D& f, bool upwinding,
+                     Cross cross = Cross::centred) const;
+
   Div_a_Grad_perp_FCI(Mesh& mesh);
 
   static std::shared_ptr<Div_a_Grad_perp_FCI> create(Mesh* mesh, BoutReal rho_s0);
 
 private:
-  template <bool extra, bool upwinding>
+  template <bool extra, bool upwinding, bool limited>
   Field3D operator()(const Field3D& a, const Field3D& f, Field3D* low_xlow,
                      Field3D* flow_zlow) const;
   Field3D fac_XX;
@@ -225,9 +240,9 @@ private:
   Field3D fac_ZZ;
   Field3D volume;
 
-  template <bool upwinding>
+  template <bool upwinding, bool limited>
   BoutReal xflux(const Field3D& a, const Field3D& f, const Ind3D& i) const;
-  template <bool upwinding>
+  template <bool upwinding, bool limited>
   BoutReal zflux(const Field3D& a, const Field3D& f, const Ind3D& i) const;
   static std::map<Mesh*, std::weak_ptr<Div_a_Grad_perp_FCI>> op_cache;
 };
