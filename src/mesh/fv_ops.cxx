@@ -725,6 +725,49 @@ template Field3D Div_par_fvv_heating<WENO3>(const Field3D& f_in, const Field3D& 
 template Field3D Div_a_Grad_perp_limit<WENO3>(const Field3D& a, const Field3D& g,
                                               const Field3D& f);
 
+namespace {
+/// Smooth van Albada combination of two differences (cf. VanAlbadaSmooth):
+/// ~(a+b)/2 for same-sign or tiny a, b; -> 0 when a, b have opposite signs (|a*b| >> e2).
+/// e2 = (rel_eps * typical magnitude)^2 sets the width of the smooth transition.
+inline BoutReal vanAlbada(BoutReal a, BoutReal b, BoutReal e2) {
+  const BoutReal denom = SQ(a) + SQ(b) + (2.0 * e2);
+  if (denom == 0.0) {
+    return 0.0;
+  }
+  // e2 == 0 (empty cell) gives a sharp switch; 1e-150 only avoids 0/0
+  const BoutReal clip = 1.0 / (1.0 + SQ(std::min(a * b, 0.0) / (e2 + 1e-150)));
+  return clip * (((SQ(b) + e2) * a) + ((SQ(a) + e2) * b)) / denom;
+}
+
+/// Limited cross difference at a face from the transverse 3-point stencils of the two
+/// cells sharing it (L: mL, cL, pL; R: mR, cR, pR). Close to the centred
+/// 0.5*((pL-mL) + (pR-mR)) where the opposite-sign differences at extrema are small
+/// compared with sqrt(rel_eps2) times the cell value; tends to 0 at sharper extrema,
+/// so that the cross term cannot empty a starved cell. The tolerance is relative to
+/// each cell's own value; the face stage uses the harmonic mean of the two cell
+/// tolerances, a smooth stand-in for the minimum (dominated by the emptier cell,
+/// equal to the minimum for equal cells).
+
+inline BoutReal limitedCross(BoutReal mL, BoutReal cL, BoutReal pL, BoutReal mR,
+                             BoutReal cR, BoutReal pR, BoutReal rel_eps2) {
+  const BoutReal eL = rel_eps2 * SQ(cL);
+  const BoutReal eR = rel_eps2 * SQ(cR);
+  const BoutReal sL = vanAlbada(cL - mL, pL - cL, eL);
+  const BoutReal sR = vanAlbada(cR - mR, pR - cR, eR);
+  const BoutReal eF = (eL + eR > 0.0) ? (2.0 * eL * eR / (eL + eR)) : 0.0;
+  return 2.0 * vanAlbada(sL, sR, eF);
+}
+
+} // namespace
+
+Div_a_Grad_perp_FCI::Cross Div_a_Grad_perp_FCI::Cross::limited(BoutReal rel_eps) {
+  if (not(rel_eps > 0.0)) {
+    throw BoutException(
+        "Div_a_Grad_perp_FCI::Cross::limited: rel_eps must be > 0, got {}", rel_eps);
+  }
+  return Cross(true, rel_eps);
+}
+
 std::map<Mesh*, std::weak_ptr<Div_a_Grad_perp_FCI>> Div_a_Grad_perp_FCI::op_cache;
 std::shared_ptr<Div_a_Grad_perp_FCI> Div_a_Grad_perp_FCI::create(Mesh* mesh,
                                                                  BoutReal rho_s0) {
@@ -759,25 +802,37 @@ Div_a_Grad_perp_FCI::Div_a_Grad_perp_FCI(Mesh& mesh)
 }
 Field3D Div_a_Grad_perp_FCI::operator()(const Field3D& a, const Field3D& f,
                                         Field3D& flow_xlow, Field3D& flow_zlow,
-                                        bool upwinding) const {
-  if (upwinding) {
-    return operator()<true, true>(a, f, &flow_xlow, &flow_zlow);
+                                        bool upwinding, Cross cross) const {
+  const BoutReal rel_eps2 = SQ(cross.relEps());
+  if (cross.isLimited()) {
+    return upwinding
+               ? operator()<true, true, true>(a, f, &flow_xlow, &flow_zlow, rel_eps2)
+               : operator()<true, false, true>(a, f, &flow_xlow, &flow_zlow, rel_eps2);
   }
-  return operator()<true, false>(a, f, &flow_xlow, &flow_zlow);
+
+  return upwinding
+             ? operator()<true, true, false>(a, f, &flow_xlow, &flow_zlow, rel_eps2)
+             : operator()<true, false, false>(a, f, &flow_xlow, &flow_zlow, rel_eps2);
 }
 Field3D Div_a_Grad_perp_FCI::operator()(const Field3D& a, const Field3D& f,
-                                        bool upwinding) const {
-  if (upwinding) {
-    return operator()<false, true>(a, f, nullptr, nullptr);
+                                        bool upwinding, Cross cross) const {
+
+  const BoutReal rel_eps2 = SQ(cross.relEps());
+  if (cross.isLimited()) {
+    return upwinding ? operator()<false, true, true>(a, f, nullptr, nullptr, rel_eps2)
+                     : operator()<false, false, true>(a, f, nullptr, nullptr, rel_eps2);
   }
-  return operator()<false, false>(a, f, nullptr, nullptr);
+
+  return upwinding ? operator()<false, true, false>(a, f, nullptr, nullptr, rel_eps2)
+                   : operator()<false, false, false>(a, f, nullptr, nullptr, rel_eps2);
 }
-template <bool extra, bool upwinding>
+template <bool extra, bool upwinding, bool limited>
 Field3D Div_a_Grad_perp_FCI::operator()(const Field3D& a, const Field3D& f,
-                                        Field3D* flow_xlow, Field3D* flow_zlow) const {
+                                        Field3D* flow_xlow, Field3D* flow_zlow,
+                                        BoutReal rel_eps2) const {
   auto result{zeroFrom(f)};
   ASSERT1_FIELDS_COMPATIBLE(a, f);
-#if BOUT_HAS_OPENMP
+#if BOUT_USE_OPENMP
   bool parallel = omp_get_max_threads() > 1;
 #else
   bool parallel = false;
@@ -795,20 +850,20 @@ Field3D Div_a_Grad_perp_FCI::operator()(const Field3D& a, const Field3D& f,
   }
   if (not parallel) {
     BOUT_FOR(i, f.getRegion("RGN_dapg_fv_xbndry")) {
-      const auto xf = xflux<upwinding>(a, f, i);
+      const auto xf = xflux<upwinding, limited>(a, f, i, rel_eps2);
       result[i.xp()] = xf;
       if constexpr (extra) {
         (*flow_xlow)[i.xp()] = xf;
       }
     }
     BOUT_FOR(i, f.getRegion("RGN_NOBNDRY")) {
-      const auto xf = xflux<upwinding>(a, f, i);
+      const auto xf = xflux<upwinding, limited>(a, f, i, rel_eps2);
       result[i.xp()] = xf;
       result[i] -= xf;
       if constexpr (extra) {
         (*flow_xlow)[i.xp()] = xf;
       }
-      const auto zf = zflux<upwinding>(a, f, i);
+      const auto zf = zflux<upwinding, limited>(a, f, i, rel_eps2);
       result[i.zp()] += zf;
       result[i] -= zf;
       if constexpr (extra) {
@@ -817,16 +872,15 @@ Field3D Div_a_Grad_perp_FCI::operator()(const Field3D& a, const Field3D& f,
     }
   } else {
     BOUT_FOR(i, f.getRegion("RGN_dapg_fv_xbndry")) {
-      (*flow_xlow)[i] = xflux<upwinding>(a, f, i.xm());
-      ;
+      (*flow_xlow)[i.xp()] = xflux<upwinding, limited>(a, f, i, rel_eps2);
     }
     BOUT_FOR(i, f.getRegion("RGN_NOBNDRY")) {
-      (*flow_xlow)[i] = xflux<upwinding>(a, f, i.xm());
-      (*flow_zlow)[i] = zflux<upwinding>(a, f, i.zm());
+      (*flow_xlow)[i.xp()] = xflux<upwinding, limited>(a, f, i, rel_eps2);
+      (*flow_zlow)[i.zp()] = zflux<upwinding, limited>(a, f, i, rel_eps2);
     }
     BOUT_FOR(i, f.getRegion("RGN_NOBNDRY")) {
       result[i] =
-          (*flow_xlow)[i] - (*flow_xlow)[i.xm()] + (*flow_zlow)[i] - (*flow_zlow)[i.zm()];
+          (*flow_xlow)[i] - (*flow_xlow)[i.xp()] + (*flow_zlow)[i] - (*flow_zlow)[i.zp()];
     }
   }
   result.setRegion("RGN_NOBNDRY");
@@ -838,9 +892,9 @@ Field3D Div_a_Grad_perp_FCI::operator()(const Field3D& a, const Field3D& f,
   }
   return result / volume;
 }
-template <bool upwinding>
+template <bool upwinding, bool limited>
 inline BoutReal Div_a_Grad_perp_FCI::xflux(const Field3D& a, const Field3D& f,
-                                           const Ind3D& i) const {
+                                           const Ind3D& i, BoutReal rel_eps2) const {
   const auto ixp = i.xp();
   const auto dx = f[ixp] - f[i];
   BoutReal av = BoutNaN;
@@ -849,12 +903,18 @@ inline BoutReal Div_a_Grad_perp_FCI::xflux(const Field3D& a, const Field3D& f,
   } else {
     av = 0.5 * (a[i] + a[ixp]);
   };
-  const auto dz = 0.5 * (f[i.zp()] - f[i.zm()] + f[i.zp().xp()] - f[i.zm().xp()]);
+  BoutReal dz = BoutNaN;
+  if constexpr (limited) {
+    dz = limitedCross(f[i.zm()], f[i], f[i.zp()], f[ixp.zm()], f[ixp], f[ixp.zp()],
+                      rel_eps2);
+  } else {
+    dz = 0.5 * (f[i.zp()] - f[i.zm()] + f[i.zp().xp()] - f[i.zm().xp()]);
+  }
   return -((fac_XX[i] * dx) + (fac_XZ[i] * dz)) * av;
 }
-template <bool upwinding>
+template <bool upwinding, bool limited>
 inline BoutReal Div_a_Grad_perp_FCI::zflux(const Field3D& a, const Field3D& f,
-                                           const Ind3D& i) const {
+                                           const Ind3D& i, BoutReal rel_eps2) const {
   const auto izp = i.zp();
   const auto dz = f[izp] - f[i];
   BoutReal av = BoutNaN;
@@ -863,7 +923,13 @@ inline BoutReal Div_a_Grad_perp_FCI::zflux(const Field3D& a, const Field3D& f,
   } else {
     av = 0.5 * (a[i] + a[izp]);
   }
-  const auto dx = 0.5 * (f[i.xp()] - f[i.xm()] + f[izp.xp()] - f[izp.xm()]);
+  BoutReal dx = BoutNaN;
+  if constexpr (limited) {
+    dx = limitedCross(f[i.xm()], f[i], f[i.xp()], f[izp.xm()], f[izp], f[izp.xp()],
+                      rel_eps2);
+  } else {
+    dx = 0.5 * (f[i.xp()] - f[i.xm()] + f[izp.xp()] - f[izp.xm()]);
+  }
   return -((fac_ZX[i] * dx) + (fac_ZZ[i] * dz)) * av;
 }
 } // Namespace FV
