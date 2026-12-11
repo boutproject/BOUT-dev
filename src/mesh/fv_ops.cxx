@@ -832,7 +832,7 @@ Field3D Div_a_Grad_perp_FCI::operator()(const Field3D& a, const Field3D& f,
                                         BoutReal rel_eps2) const {
   auto result{zeroFrom(f)};
   ASSERT1_FIELDS_COMPATIBLE(a, f);
-#if BOUT_HAS_OPENMP
+#if BOUT_USE_OPENMP
   bool parallel = omp_get_max_threads() > 1;
 #else
   bool parallel = false;
