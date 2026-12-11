@@ -32,7 +32,8 @@ if(BOUT_HAS_CUDA)
     ${PROJECT_SOURCE_DIR}/src/sys/timer.cxx PROPERTIES LANGUAGE CXX
   )
 
-  find_package(CUDAToolkit)
+  find_package(CUDAToolkit REQUIRED)
+  target_link_libraries(bout++ PUBLIC CUDA::cufft CUDA::cusparse)
   set_target_properties(bout++ PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
   set_target_properties(bout++ PROPERTIES POSITION_INDEPENDENT_CODE ON)
   set_target_properties(bout++ PROPERTIES LINKER_LANGUAGE CUDA)
@@ -49,7 +50,9 @@ if(BOUT_HAS_HIP)
                LINKER_LANGUAGE HIP
   )
   find_package(hip REQUIRED CONFIG)
-  target_link_libraries(bout++ PUBLIC hip::host)
+  find_package(hipfft REQUIRED CONFIG)
+  find_package(hipsparse REQUIRED CONFIG)
+  target_link_libraries(bout++ PUBLIC hip::host hip::hipfft roc::hipsparse)
 endif()
 
 # Caliper
