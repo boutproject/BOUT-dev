@@ -13,6 +13,7 @@
 #include "bout/utils.hxx"
 #include "gtest/gtest.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 
@@ -44,20 +45,22 @@ TEST_F(FVOpsTest, Div_a_Grad_perp_FCI_coeffs) {
 
 namespace {
 
-// 5x5 interior cells in X-Z, one Y cell, with the coefficients of the Laplacian
-// on a uniform grid sheared by 45 degrees (R = x + z, Z = z):
+// 5 interior cells in X, NZ in Z, one Y cell, with the coefficients of the
+// Laplacian on a uniform grid sheared by 45 degrees (R = x + z, Z = z):
 //   Lap f = 2 f_xx - 2 f_xz + f_zz
 // The cross differences are averages over two cells, so XZ = ZX = -1/2.
-class DivAGradPerpFCITest : public FakeMeshFixture_tmpl<7, 3, 5> {
++ template <int NZ>
+    + class DivAGradPerpFCIFixture:public FakeMeshFixture_tmpl<7, 3, NZ> {
+
 public:
   using Cross = FV::Div_a_Grad_perp_FCI::Cross;
-
+  static constexpr BoutReal XX = 2.0, XZ = -0.5, ZX = -0.5, ZZ = 1.0;
   void SetUp() override {
     static_cast<FakeMesh*>(mesh)->setGridDataSource(
-        new FakeGridDataSource({{"dagp_fv_XX", 2.0},
-                                {"dagp_fv_XZ", -0.5},
-                                {"dagp_fv_ZX", -0.5},
-                                {"dagp_fv_ZZ", 1.0},
+        new FakeGridDataSource({{"dagp_fv_XX", XX},
+                                {"dagp_fv_XZ", XZ},
+                                {"dagp_fv_ZX", ZX},
+                                {"dagp_fv_ZZ", ZZ},
                                 {"dagp_fv_volume", 1.0}}));
     op = FV::Div_a_Grad_perp_FCI::create(mesh, 1);
   }
@@ -76,6 +79,8 @@ public:
   const Field3D a{1.0};
 };
 
+using DivAGradPerpFCITest = DivAGradPerpFCIFixture<5>;
+
 TEST_F(DivAGradPerpFCITest, CentredIsDefault) {
   const auto f = minimum(0.5);
   for (const bool upwinding : {false, true}) {
@@ -92,6 +97,30 @@ TEST_F(DivAGradPerpFCITest, CentredIsDefault) {
       EXPECT_EQ(result_default_flows[i], result_centred_flows[i]);
       EXPECT_EQ(flow_x_default[i], flow_x_centred[i]);
       EXPECT_EQ(flow_z_default[i], flow_z_centred[i]);
+    }
+  }
+}
+
+TEST_F(DivAGradPerpFCITest, CentredCrossTermFourierMode) {
+  // With constant coefficients cos(kx x + kz z) is an eigenfunction of the centred
+  // operator, and the cross term contributes 2 (XZ + ZX) sin(kx) sin(kz)
+  for (const BoutReal kx : {0.3, -0.7}) {
+    for (const int mode : {1, 2}) {
+      const BoutReal kz = TWOPI * mode / mesh->LocalNz;
+      SCOPED_TRACE(::testing::Message() << "kx=" << kx << " kz=" << kz);
+      Field3D f{0.0};
+      BOUT_FOR_SERIAL(i, f.getRegion("RGN_ALL")) {
+        f[i] = cos((kx * i.x()) + (kz * i.z()));
+      }
+      const BoutReal eigenvalue =
+          -((4.0 * XX * SQ(sin(0.5 * kx))) + (4.0 * ZZ * SQ(sin(0.5 * kz)))
+            + (2.0 * (XZ + ZX) * sin(kx) * sin(kz)));
+      for (const bool upwinding : {false, true}) {
+        const auto result = (*op)(a, f, upwinding);
+        BOUT_FOR_SERIAL(i, result.getRegion("RGN_NOBNDRY")) {
+          EXPECT_NEAR(result[i], eigenvalue * f[i], 1e-13);
+        }
+      }
     }
   }
 }
@@ -160,6 +189,41 @@ TEST_F(DivAGradPerpFCITest, LimitedNeedsPositiveTolerance) {
   EXPECT_THROW(Cross::limited(0.0), BoutException);
   EXPECT_THROW(Cross::limited(-0.1), BoutException);
   EXPECT_NO_THROW(Cross::limited(0.3));
+}
+
+using DivAGradPerpFCIResolvedTest = DivAGradPerpFCIFixture<128>;
+
+TEST_F(DivAGradPerpFCIResolvedTest, LimitedConverges) {
+  // f = 2 + cos(k (x + z)) is bounded away from zero and has extrema in both
+  // directions. Halving k on the fixed grid is equivalent to refining the grid.
+  // The error is relative to the continuum operator, -(XX + ZZ + 2 (XZ + ZX)) k^2 (f - 2)
+  const auto relativeError = [&](BoutReal k, Cross cross) {
+    Field3D f{0.0};
+    BOUT_FOR_SERIAL(i, f.getRegion("RGN_ALL")) { f[i] = 2.0 + cos(k * (i.x() + i.z())); }
+    const auto result = (*op)(a, f, false, cross);
+    const BoutReal eigenvalue = -(XX + ZZ + (2.0 * (XZ + ZX))) * SQ(k);
+    BoutReal error = 0.0, maximum = 0.0;
+    BOUT_FOR_SERIAL(i, result.getRegion("RGN_NOBNDRY")) {
+      error = std::max(error, std::abs(result[i] - (eigenvalue * (f[i] - 2.0))));
+      maximum = std::max(maximum, std::abs(eigenvalue * (f[i] - 2.0)));
+    }
+    return error / maximum;
+  };
+
+  // 32, 64 and 128 cells per wavelength
+  std::array<BoutReal, 3> centred{}, limited{};
+  for (int n = 0; n < 3; ++n) {
+    const BoutReal k = TWOPI * (4 >> n) / mesh->LocalNz;
+    centred[n] = relativeError(k, Cross::centred());
+    limited[n] = relativeError(k, Cross::limited());
+  }
+  for (int n = 0; n < 2; ++n) {
+    SCOPED_TRACE(::testing::Message() << "refinement " << n);
+    EXPECT_NEAR(log2(centred[n] / centred[n + 1]), 2.0, 0.1);
+    EXPECT_GT(log2(limited[n] / limited[n + 1]), 1.9);
+  }
+  // Once resolved, the limiter barely acts
+  EXPECT_LT(limited[2], 3.0 * centred[2]);
 }
 
 template <int NY, int MYG>
