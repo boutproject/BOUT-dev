@@ -217,7 +217,7 @@ public:
   public:
     /// Centred cross term (default, previous behaviour)
     static Cross centred() { return Cross(false, 0.0); }
-    // Limited cross term for positive fields
+    /// Limited cross term for positive fields
     /// @param[in] rel_eps  Relative tolerance of the limiter, must be > 0
     static Cross limited(BoutReal rel_eps = 0.1);
 
