@@ -216,14 +216,27 @@ public:
   ///   value, so it cannot empty a starved cell. Intended for positive fields
   ///   (density, temperature, pressure); not for signed fields such as a velocity,
   ///   where the tolerance vanishes at zero.
-  enum class Cross { centred, limited };
+  class Cross {
+  public:
+    static Cross centred() { return Cross(false, 0.0); }
+    /// @param[in] rel_eps  Relative tolerance, must be > 0
+    static Cross limited(BoutReal rel_eps = 0.1);
+
+    bool isLimited() const { return is_limited; }
+    BoutReal relEps() const { return rel_eps; }
+
+  private:
+    Cross(bool is_limited, BoutReal rel_eps) : is_limited(is_limited), rel_eps(rel_eps) {}
+    bool is_limited;
+    BoutReal rel_eps;
+  };
 
   Field3D operator()(const Field3D& a, const Field3D& f, Field3D& low_xlow,
                      Field3D& flow_zlow, bool upwinding,
-                     Cross cross = Cross::centred) const;
+                     Cross cross = Cross::centred()) const;
 
   Field3D operator()(const Field3D& a, const Field3D& f, bool upwinding,
-                     Cross cross = Cross::centred) const;
+                     Cross cross = Cross::centred()) const;
 
   Div_a_Grad_perp_FCI(Mesh& mesh);
 
@@ -232,7 +245,7 @@ public:
 private:
   template <bool extra, bool upwinding, bool limited>
   Field3D operator()(const Field3D& a, const Field3D& f, Field3D* low_xlow,
-                     Field3D* flow_zlow) const;
+                     Field3D* flow_zlow, BoutReal rel_eps2) const;
   Field3D fac_XX;
   Field3D fac_XZ;
   Field3D fac_ZX;
@@ -240,9 +253,11 @@ private:
   Field3D volume;
 
   template <bool upwinding, bool limited>
-  BoutReal xflux(const Field3D& a, const Field3D& f, const Ind3D& i) const;
+  BoutReal xflux(const Field3D& a, const Field3D& f, const Ind3D& i,
+                 BoutReal rel_eps2) const;
   template <bool upwinding, bool limited>
-  BoutReal zflux(const Field3D& a, const Field3D& f, const Ind3D& i) const;
+  BoutReal zflux(const Field3D& a, const Field3D& f, const Ind3D& i,
+                 BoutReal rel_eps2) const;
   static std::map<Mesh*, std::weak_ptr<Div_a_Grad_perp_FCI>> op_cache;
 };
 
