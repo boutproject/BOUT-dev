@@ -405,6 +405,9 @@ protected:
   /// Calculate the number of evolving variables on this processor
   int getLocalN();
 
+  /// Get the global index for the first locally-owned DOF.
+  int getLocalStart();
+
   /// A structure to hold an evolving variable
   template <class T>
   struct VarStr {
@@ -615,7 +618,7 @@ protected:
   /// Combined with the variable metadata JSON written by
   /// ``writeJacobianMetadataJson()``, this allows PETSc matrix rows/columns to be
   /// mapped back to variable names and ``(x, y, z)`` coordinates in Python.
-  Field3D jacobianIndexBase(int localStart = 0);
+  Field3D jacobianIndexBase();
   /// Return compact metadata for all evolved ``Field2D`` variables.
   std::vector<JacobianVariableMetadata> getJacobianMetadata2D() const;
   /// Return compact metadata for all evolved ``Field3D`` variables.

@@ -59,6 +59,8 @@ public:
   /// for the currently stored `Jfd` matrix.
   template <class ColoringFunction>
   PetscErrorCode updateColoring(ColoringFunction function, void* ctx) {
+    PetscFunctionBegin;
+
     // Re-calculate the coloring
     MatColoring coloring{nullptr};
     PetscCall(MatColoringCreate(Jfd, &coloring));
