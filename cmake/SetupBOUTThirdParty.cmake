@@ -368,6 +368,7 @@ cmake_dependent_option(
   "NOT BOUT_DOWNLOAD_SUNDIALS" ON
 )
 set(BOUT_HAS_SUNDIALS_MANYVECTOR OFF)
+set(BOUT_HAS_SUNDIALS_CUDA OFF)
 if(BOUT_USE_SUNDIALS)
   enable_language(C)
   if(BOUT_DOWNLOAD_SUNDIALS)
@@ -428,6 +429,17 @@ if(BOUT_USE_SUNDIALS)
     message(
       STATUS "SUNDIALS ManyVector support not found; custom N_Vector disabled"
     )
+  endif()
+  if(BOUT_HAS_CUDA
+     AND BOUT_HAS_UMPIRE
+     AND TARGET SUNDIALS::nveccuda
+     AND TARGET SUNDIALS::nvecmpiplusx
+  )
+    target_link_libraries(
+      bout++ PUBLIC SUNDIALS::nveccuda SUNDIALS::nvecmpiplusx
+    )
+    set(BOUT_HAS_SUNDIALS_CUDA ON)
+    message(STATUS "SUNDIALS CUDA/MPIPlusX vector backend enabled for CVODE")
   endif()
   target_link_libraries(bout++ PUBLIC SUNDIALS::cvode)
   target_link_libraries(bout++ PUBLIC SUNDIALS::ida)
