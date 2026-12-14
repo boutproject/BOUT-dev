@@ -458,24 +458,37 @@ void Coordinates::readFromMesh(Options* options, const std::string& suffix) {
   checkContravariant();
 
   // Find covariant metric components
-  auto covariant_component_names = {"g_11", "g_22", "g_33", "g_12", "g_13", "g_23"};
+  auto contravariant_names = {"g11", "g22", "g33", "g12", "g13", "g23"};
+  auto covariant_names = {"g_11", "g_22", "g_33", "g_12", "g_13", "g_23"};
   auto source_has_component = [&suffix, this](const std::string& name) {
     return localmesh->sourceHasVar(name + suffix);
   };
 
+  namespace sr = std::ranges;
+  // If none of the metric names are set in the source, then we can just use the
+  // default values for the covariant metric as well. This ensures we set the
+  // metric in the boundaries -- if we used the default contravariant metric,
+  // then extrapolate_y is most likely false (because we're probably using an
+  // input file), and then setting the covariant via the inverse doesn't set the
+  // boundaries
+  const bool is_default_metric = sr::none_of(contravariant_names, source_has_component)
+                                 and sr::none_of(covariant_names, source_has_component);
+
   // Check if any of the components are present, all of them are present
-  if (const bool all_present =
-          std::ranges::all_of(covariant_component_names, source_has_component);
-      std::ranges::any_of(covariant_component_names, source_has_component)
-      and all_present) {
+  if (const bool all_present = sr::all_of(covariant_names, source_has_component);
+      (sr::any_of(covariant_names, source_has_component) and all_present)
+      or is_default_metric) {
+
     covariantMetricTensor = CovariantMetricTensor{
         readAndFillGuards("g_11", 1.0), readAndFillGuards("g_22", 1.0),
         readAndFillGuards("g_33", 1.0), readAndFillGuards("g_12", 0.0),
         readAndFillGuards("g_13", 0.0), readAndFillGuards("g_23", 0.0),
     };
 
-    output_warn.write("\tWARNING! Covariant components of metric tensor set manually. "
-                      "Contravariant components NOT recalculated\n");
+    if (not is_default_metric) {
+      output_warn.write("\tWARNING! Covariant components of metric tensor set manually. "
+                        "Contravariant components NOT recalculated\n");
+    }
   } else {
     if (not all_present) {
       output_warn.write("Not all covariant components of metric tensor found. "
