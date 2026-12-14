@@ -158,7 +158,8 @@ CvodeSolver::CvodeSolver(Options* opts)
                    "then bbd.")
               .withDefault(CvodePreconMethod::none)),
       nvector_type((*options)["nvector"]
-                       .doc("N_Vector backend to use: sundials or manyvector")
+                       .doc("N_Vector backend to use: sundials, manyvector, or cuda "
+                            "(CUDA + MPIPlusX)")
                        .withDefault(NVectorType::Sundials)),
       cvode_nonlinear_convergence_coef(
           (*options)["cvode_nonlinear_convergence_coef"]
@@ -491,6 +492,13 @@ int CvodeSolver::init() {
     } else {
       selected_precon = CvodePreconMethod::bbd;
     }
+  }
+
+  if (backend.use_cuda()
+      && (selected_precon == CvodePreconMethod::petsc
+          || selected_precon == CvodePreconMethod::bbd || save_jacobian)) {
+    throw BoutException("solver:nvector=cuda does not support PETSc/BBD preconditioners "
+                        "or Jacobian export; use cvode_precon_method=none or user");
   }
 
   if (save_jacobian) {
