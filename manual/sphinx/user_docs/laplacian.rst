@@ -178,6 +178,13 @@ within the physics module using ``setGlobalFlags``,
    |                          | :ref:`corrections for non-uniform meshes <sec-diffmethod-nonuniform>`   | See :ref:`here <sec-diffmethod-nonuniform>`  |
    |                          | (dx not constant)                                                       |                                              |
    +--------------------------+-------------------------------------------------------------------------+----------------------------------------------+
+   | ``fd_kz``                | Replace the spectral :math:`k_z^2` and :math:`k_z` in the               | ``false``                                    |
+   |                          | Fourier solvers by the second-order finite-difference symbols           |                                              |
+   |                          | :math:`(2\sin(k_z\Delta z/2)/\Delta z)^2` and                           |                                              |
+   |                          | :math:`\sin(k_z\Delta z)/\Delta z`, so the solve inverts the same       |                                              |
+   |                          | operator as one discretised by central differences in :math:`z`.        |                                              |
+   |                          | Not used by ``serial_band``.                                            |                                              |
+   +--------------------------+-------------------------------------------------------------------------+----------------------------------------------+
    | ``global_flags``         | Sets global inversion options See table                                 | ``0``                                        |
    |                          | :ref:`Laplace global flags<tab-laplaceglobalflags>`                     |                                              |
    +--------------------------+-------------------------------------------------------------------------+----------------------------------------------+
