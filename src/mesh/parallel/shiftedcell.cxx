@@ -23,6 +23,16 @@
 
 using bout::boundary::BoundaryRegionFCI;
 
+namespace {
+/// The place of a neighbour's column in the data that \p gather fetches
+/// (-1 for no neighbour). Found once: GlobalField3DAccessInstance::operator[]
+/// searches a map for every value, which took most of the time of a
+/// simulation's right-hand side
+int columnPosition(const GlobalField3DAccess& gather, int source, int nz) {
+  return (source < 0) ? -1 : gather.position(IndG3D(source), nz);
+}
+} // namespace
+
 ShiftedCell::ShiftedCell(Mesh& m, BoutReal zlength_in, Options* opt)
     : ParallelTransform(m, opt), zlength(zlength_in),
       gather(std::make_unique<GlobalField3DAccess>(&m)) {
@@ -65,7 +75,9 @@ ShiftedCell::ShiftedCell(Mesh& m, BoutReal zlength_in, Options* opt)
         y_offset, &mesh);
 
     Slice slice{y_offset, Matrix<int>(mesh.LocalNx, mesh.LocalNy),
+                Matrix<int>(mesh.LocalNx, mesh.LocalNy),
                 Tensor<dcomplex>(mesh.LocalNx, mesh.LocalNy, nmodes)};
+    slice.at = -1;
     BOUT_FOR_SERIAL(i, mesh.getRegion2D("RGN_NOY")) {
       const int x = i.x();
       const int y = i.y();
@@ -143,6 +155,14 @@ ShiftedCell::ShiftedCell(Mesh& m, BoutReal zlength_in, Options* opt)
       }
     }
   }
+
+  // The places of the neighbours' columns in the fetched data
+  for (auto& slice : slices) {
+    BOUT_FOR_SERIAL(i, mesh.getRegion2D("RGN_NOY")) {
+      slice.at(i.x(), i.y()) =
+          columnPosition(*gather, slice.source(i.x(), i.y()), mesh.LocalNz);
+    }
+  }
 }
 
 ShiftedCell::~ShiftedCell() = default;
@@ -166,7 +186,6 @@ void ShiftedCell::calcParallelSlices(Field3D& f) {
   const int nz = mesh.LocalNz;
   const int nmodes = nz / 2 + 1;
   Array<dcomplex> modes(nmodes);
-  std::vector<BoutReal> column(nz);
 
   for (const auto& slice : slices) {
     Field3D& f_slice = f.ynext(slice.y_offset);
@@ -178,17 +197,14 @@ void ShiftedCell::calcParallelSlices(Field3D& f) {
       const int x = i.x();
       const int y = i.y();
       BoutReal* out = &f_slice(x, y + slice.y_offset, 0);
-      const int source = slice.source(x, y);
-      if (source < 0) {
+      const int at = slice.at(x, y);
+      if (at < 0) {
         // No neighbour: the cell's own column (a target until a parallel
         // boundary condition sets it, or an x guard cell)
         std::copy_n(&f(x, y, 0), nz, out);
         continue;
       }
-      for (int z = 0; z < nz; ++z) {
-        column[z] = columns[IndG3D(source + z)];
-      }
-      rfft(column.data(), nz, &modes[0]);
+      rfft(&columns.atPosition(at), nz, &modes[0]);
       for (int jz = 1; jz < nmodes; ++jz) {
         modes[jz] *= slice.phase(x, y, jz);
       }

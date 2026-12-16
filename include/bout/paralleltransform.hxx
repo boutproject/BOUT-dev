@@ -406,6 +406,9 @@ private:
     int y_offset;
     /// Global index of each cell's neighbour at z = 0, -1 if none
     Matrix<int> source;
+    /// Where the fetched data holds that neighbour (the values of a column
+    /// follow one another), -1 if none
+    Matrix<int> at;
     /// Phase factor of each Fourier mode for each cell
     Tensor<dcomplex> phase;
   };
