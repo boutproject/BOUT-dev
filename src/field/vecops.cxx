@@ -102,13 +102,24 @@ Vector3D Grad_perp(const Field3D& f, CELL_LOC outloc, const std::string& method)
   Coordinates* metric = f.getCoordinates(outloc);
 
   Vector3D result(f.getMesh());
+  if (f.isFci()) {
+    //  Fci does not use g_12 or g_23. So throw if set in the grid
+    if (max(abs(metric->g_12()), true) > 0 || max(abs(metric->g_23()), true) > 0) {
+      throw BoutException("Grad_perp under FCI requires g_12 = g_23 = 0");
+    }
+    result.x = DDX(f, outloc, method);
+    result.z = DDZ(f, outloc, method);
 
-  result.x = DDX(f, outloc, method)
-             - metric->g_12() * DDY(f, outloc, method) / SQ(metric->J() * metric->Bxy());
+  } else {
+    result.x =
+        DDX(f, outloc, method)
+        - metric->g_12() * DDY(f, outloc, method) / SQ(metric->J() * metric->Bxy());
+    result.y = 0.0;
+    result.z =
+        DDZ(f, outloc, method)
+        - metric->g_23() * DDY(f, outloc, method) / SQ(metric->J() * metric->Bxy());
+  }
   result.y = 0.0;
-  result.z = DDZ(f, outloc, method)
-             - metric->g_23() * DDY(f, outloc, method) / SQ(metric->J() * metric->Bxy());
-
   result.setLocation(result.x.getLocation());
 
   result.covariant = true;
