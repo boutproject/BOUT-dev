@@ -114,7 +114,6 @@ Vector3D Grad_perp(const Field3D& f, CELL_LOC outloc, const std::string& method)
     result.x =
         DDX(f, outloc, method)
         - metric->g_12() * DDY(f, outloc, method) / SQ(metric->J() * metric->Bxy());
-    result.y = 0.0;
     result.z =
         DDZ(f, outloc, method)
         - metric->g_23() * DDY(f, outloc, method) / SQ(metric->J() * metric->Bxy());
