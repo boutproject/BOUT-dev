@@ -481,6 +481,7 @@ public:
 
   bool is_set_g_12() const { return is_set_g_12_; }
   bool is_set_g_23() const { return is_set_g_23_; }
+  bool is_set_g_13() const { return is_set_g_13_; }
 
   FieldMetric recalculateJacobian() const;
 
@@ -518,6 +519,7 @@ private:
   //true if g_12 is non-zero somewhere (all ranks)
   bool is_set_g_12_{true};
   bool is_set_g_23_{true};
+  bool is_set_g_13_{true};
   void updateOffDiagonalFlags(); // declaration only
 
   /// Cache variable for `zlength`. Invalidated when

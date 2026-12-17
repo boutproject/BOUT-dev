@@ -1062,6 +1062,7 @@ void Coordinates::updateOffDiagonalFlags() {
   // Collective: all ranks call this together
   is_set_g_12_ = max(abs(g_12()), true) > 0.0;
   is_set_g_23_ = max(abs(g_23()), true) > 0.0;
+  is_set_g_13_ = max(abs(g_13()), true) > 0.0;
 }
 
 const Coordinates::FieldMetric& Coordinates::calcJ() const {
