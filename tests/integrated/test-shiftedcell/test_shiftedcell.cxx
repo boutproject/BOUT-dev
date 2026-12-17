@@ -6,7 +6,9 @@
 // parallel Dirichlet condition sets the slices; the number of target points
 // in each kind of parallel boundary region, and the number the default y
 // boundary iterator visits, are written too, and the area of the lower y
-// face of each cell.
+// face of each cell. With two y guard cells also the slices two steps
+// along, and where the grid has them the values in each cell's radial
+// neighbours.
 
 #include "bout/bout.hxx"
 #include "bout/boutcomm.hxx"
@@ -19,9 +21,11 @@
 #include "bout/mesh.hxx"
 #include "bout/options.hxx"
 #include "bout/options_io.hxx"
+#include "bout/paralleltransform.hxx"
 #include "bout/region.hxx"
 #include "bout/yboundary_regions.hxx"
 
+#include <cstdlib>
 #include <fmt/format.h>
 #include <iterator>
 #include <mpi.h>
@@ -59,6 +63,36 @@ int main(int argc, char** argv) {
     dump["grad_par"] = Grad_par(f);
     dump["area_ylow"] = f.getCoordinates()->cell_area_ylow();
 
+    // With two y guard cells: the slices two steps along the field
+    Field3D up2{zeroFrom(f)};
+    Field3D down2{zeroFrom(f)};
+    if (mesh->ystart >= 2) {
+      BOUT_FOR(i, f.getRegion("RGN_NOBNDRY")) {
+        up2[i] = f.yup(1)[i.yp(2)];
+        down2[i] = f.ydown(1)[i.ym(2)];
+      }
+    }
+    dump["f_up2"] = up2;
+    dump["f_down2"] = down2;
+
+    // The values in each cell's radial neighbours, where the grid has them
+    Field3D inner{zeroFrom(f)};
+    Field3D outer{zeroFrom(f)};
+    Field3D has_inner{zeroFrom(f)};
+    Field3D has_outer{zeroFrom(f)};
+    auto* cells = dynamic_cast<ShiftedCell*>(&f.getCoordinates()->getParallelTransform());
+    if (cells != nullptr and cells->hasRadialNeighbours()) {
+      cells->radialNeighbours(f, inner, outer);
+      BOUT_FOR(i, f.getRegion("RGN_NOBNDRY")) {
+        has_inner[i] = cells->hasInner(i.x(), i.y()) ? 1.0 : 0.0;
+        has_outer[i] = cells->hasOuter(i.x(), i.y()) ? 1.0 : 0.0;
+      }
+    }
+    dump["f_inner"] = inner;
+    dump["f_outer"] = outer;
+    dump["has_inner"] = has_inner;
+    dump["has_outer"] = has_outer;
+
     for (const auto type : {BoundaryParType::xin_fwd, BoundaryParType::xin_bwd,
                             BoundaryParType::xout_fwd, BoundaryParType::xout_bwd}) {
       int points = 0;
@@ -69,10 +103,16 @@ int main(int argc, char** argv) {
     }
     int ybndry_up = 0;
     int ybndry_down = 0;
-    f.getCoordinates()->getYBoundary().iter(
-        [&](const auto& point) { (point.dir() > 0 ? ybndry_up : ybndry_down) += 1; });
+    int ybndry_second = 0; // field lines that end after their first step
+    f.getCoordinates()->getYBoundary().iter([&](const auto& point) {
+      (point.dir() > 0 ? ybndry_up : ybndry_down) += 1;
+      if (std::abs(point.offset()) == 2) {
+        ybndry_second += 1;
+      }
+    });
     dump["ybndry_up"] = globalSum(ybndry_up);
     dump["ybndry_down"] = globalSum(ybndry_down);
+    dump["ybndry_second"] = globalSum(ybndry_second);
 
     bout::writeDefaultOutputFile(dump);
   }

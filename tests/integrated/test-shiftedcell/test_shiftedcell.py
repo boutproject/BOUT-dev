@@ -30,6 +30,21 @@
 # topology and both targets marked as outer. ShiftedMetric on the
 # structured grid and the map must both match the field at the shifted
 # points, and the map the boundary condition at the targets.
+#
+# Radial neighbours: the mapped grids also give each cell its neighbours at
+# x - 1 and x + 1 of the structured grid (none at the first and last x, one
+# marked below the interior and one beyond it). On every run the values
+# there must be the field in those cells, and the cell's own values where
+# there is none, also across the separatrix of the single null.
+#
+# Two y guard cells (MYG = 2): the slices two steps along the field are the
+# neighbours' neighbours. On the closed slab they must agree with
+# ShiftedMetric's and with the field at the twice-shifted points. On the
+# single null, a field line that ends after its first step has a boundary
+# point with offset 2, and after the boundary condition the second slice of
+# its cell must equal the first slice of the cell at the target, shifted in
+# z to where the field line reaches that cell. BOUT++ needs at least as many
+# cells in y as y guard cells, so these grids store the cells in two rows.
 
 import pathlib
 import shutil
@@ -45,7 +60,9 @@ DY = 2 * np.pi / NY
 TARGET_VALUE = 0.3  # parallel_dirichlet_o3(0.3) in test_shiftedcell.cxx
 TWO_TARGETS = (1, 3)  # (x, y) of the cell with targets on both sides
 COUNTS = ("points_xin_fwd", "points_xin_bwd", "points_xout_fwd", "points_xout_bwd")
-COUNTS += ("ybndry_up", "ybndry_down")
+COUNTS += ("ybndry_up", "ybndry_down", "ybndry_second")
+SLICES = ("f_up", "f_down", "grad_par", "f_up2", "f_down2")
+RADIAL = ("f_inner", "f_outer", "has_inner", "has_outer")
 
 
 def field(x, y, z):
@@ -97,6 +114,31 @@ def shuffle(ny, seed):
     return np.argsort(order), xs, ys
 
 
+def radial_map(values, position, xs, ys, ny):
+    """Each stored cell's neighbours at x - 1 and x + 1 of the structured
+    grid, at the same y: none at the first x (marked below the interior)
+    and at the last x (marked beyond it)"""
+    ncells = NX * ny
+    for name, step, mark in (("inner", -1, -1), ("outer", 1, ncells)):
+        xn = xs + step
+        inside = (xn >= 0) & (xn < NX)
+        neighbour = position[np.clip(xn, 0, NX - 1) * ny + ys]
+        values[f"xmap_{name}_x"] = np.where(inside, neighbour, mark)[:, None]
+        values[f"xmap_{name}_y"] = np.zeros((ncells, 1))
+
+
+def expected_radial(f, xs, ys):
+    """The values in each stored cell's radial neighbours (its own where
+    there is none), and whether it has them"""
+    result = {}
+    for side, step in (("inner", -1), ("outer", 1)):
+        xn = xs + step
+        inside = (xn >= 0) & (xn < NX)
+        result[f"f_{side}"] = f[np.where(inside, xn, xs), ys]
+        result[f"has_{side}"] = np.broadcast_to(inside[:, None], (len(xs), NZ)) * 1.0
+    return result
+
+
 def uniform_metric(ncells, dy):
     """A uniform metric for cells stored along x, with y of size 1. With an
     FCI-like transform BOUT++ also reads the metric in the parallel slices
@@ -109,8 +151,10 @@ def uniform_metric(ncells, dy):
     for var, value in uniform.items():
         values[var] = np.full((ncells, 1), float(value))
         if var not in ("dx", "d2x", "d2y"):
-            values[f"forward_{var}"] = values[var]
-            values[f"backward_{var}"] = values[var]
+            # One and, for MYG = 2, two steps along the field
+            for suffix in ("", "_2"):
+                values[f"forward_{var}{suffix}"] = values[var]
+                values[f"backward_{var}{suffix}"] = values[var]
     # B_y at the centre and the y faces, for the areas of the y faces
     for var in ("By", "By_cell_ylow", "By_cell_yhigh"):
         values[var] = np.ones((ncells, 1))
@@ -146,6 +190,7 @@ def make_grids():
         # along the line: across the branch cut it includes the twist-shift
         dzeta = zshift(xs, (ys + step) * DY) - zshift(xs, ys * DY)
         values[f"pmap_{name}_dzeta"] = dzeta[:, None]
+    radial_map(values, position, xs, ys, NY)
     # No branch cut in y here: the twist is part of the map
     write("mapped.nc", NX * NY, 1, values, np.zeros(NX * NY))
 
@@ -171,7 +216,7 @@ def run(name, nproc, args):
     assert status == 0, out
     result = {
         var: collect(var, path=name, info=False, xguards=False, yguards=False)
-        for var in ("f_up", "f_down", "grad_par", "area_ylow")
+        for var in SLICES + RADIAL + ("area_ylow",)
     }
     return result | {var: int(collect(var, path=name, info=False)) for var in COUNTS}
 
@@ -264,6 +309,11 @@ def test_shiftedcell():
                 if error > TOLERANCE:
                     failures.append(f"{label}: {var} differs by {error:.2e}")
             check_points(label, mapped, points)
+            for var, value in expected_radial(F, xs, ys).items():
+                error = np.max(np.abs(mapped[var][:, 0, :] - value))
+                print(f"{label}: {var} differs by {error:.2e}")
+                if error > TOLERANCE:
+                    failures.append(f"{label}: {var} differs by {error:.2e}")
             # The area of a y face is the cell's own dx dz (unit metric and B_y)
             area = dx(xs)[:, None] * 2 * np.pi / NZ
             error = np.max(np.abs(mapped["area_ylow"][:, 0, :] - area))
@@ -358,6 +408,7 @@ def make_single_null():
         values[f"pmap_{name}_x"] = neighbour[:, None]
         values[f"pmap_{name}_y"] = np.zeros((ncells, 1))
         values[f"pmap_{name}_dzeta"] = dzeta[:, None]
+    radial_map(values, position, xs, ys, SN_NY)
     write("single_null_mapped.nc", ncells, 1, values, np.zeros(ncells))
     return f, xs, ys
 
@@ -399,6 +450,9 @@ def test_shiftedcell_single_null():
     expected_points = {"points_xin_fwd": 0, "points_xin_bwd": 0}
     expected_points |= {"points_xout_fwd": points, "points_xout_bwd": points}
     expected_points |= {"ybndry_up": points, "ybndry_down": points}
+    expected_points |= {"ybndry_second": 0}
+    # Radial neighbours at the same y, also across the separatrix
+    expected |= expected_radial(f, xs, ys)
     for nproc in (1, 2):
         mapped = run(
             f"single_null_mapped_np{nproc}",
@@ -412,7 +466,153 @@ def test_shiftedcell_single_null():
             print(f"{label}: {var} differs by {error:.2e}")
             if error > TOLERANCE:
                 failures.append(f"{label}: {var} differs by {error:.2e}")
+        for var in RADIAL:
+            error = np.max(np.abs(mapped[var][:, 0, :] - expected[var]))
+            print(f"{label}: {var} differs by {error:.2e}")
+            if error > TOLERANCE:
+                failures.append(f"{label}: {var} differs by {error:.2e}")
         found = {var: mapped[var] for var in COUNTS}
         if found != expected_points:
             failures.append(f"{label}: target points {found}, not {expected_points}")
+    assert not failures, failures
+
+
+def fold(source, target):
+    """Store the cells of a grid with y of size 1 in two rows: BOUT++ needs
+    at least as many cells in y as y guard cells. Cell u becomes
+    (u // 2, u % 2)"""
+    with Dataset(source) as d:
+        ncells = len(d.dimensions["x"])
+        values = {
+            var: np.asarray(d[var][...])
+            for var in d.variables
+            if d[var].dimensions[:2] == ("x", "y")
+        }
+    for name in ("pmap_forward", "pmap_backward", "xmap_inner", "xmap_outer"):
+        neighbour = values[f"{name}_x"]
+        inside = (neighbour >= 0) & (neighbour < ncells)
+        # Cells without a neighbour keep their marks: below the interior, or beyond it
+        marks = np.where(neighbour < 0, -1, ncells // 2)
+        values[f"{name}_x"] = np.where(inside, neighbour // 2, marks)
+        values[f"{name}_y"] = np.where(inside, neighbour % 2, 0)
+    values = {var: v.reshape(ncells // 2, 2, *v.shape[2:]) for var, v in values.items()}
+    write(target, ncells // 2, 2, values, np.zeros(ncells // 2))
+
+
+def unfold(result, variables):
+    """Back to one row: cell (x, y) of two rows is cell 2 x + y"""
+    return {var: result[var].reshape(-1, NZ) for var in variables}
+
+
+def two_steps(step):
+    """Single null: for each cell (x, y) the y two steps along the field (-1
+    if the field line has ended) and the angle it advances, and whether the
+    line ends after its first step"""
+    x = np.broadcast_to(np.arange(NX)[:, None], (NX, SN_NY))
+    yn, dzeta = single_null_neighbours(step)
+    first = np.maximum(yn, 0)
+    second = np.where(yn < 0, -1, yn[x, first])
+    angle = dzeta + dzeta[x, first]
+    return second, angle, (yn >= 0) & (second < 0)
+
+
+def test_shiftedcell_two_slices():
+    xs, ys = make_grids()
+    f, sn_xs, sn_ys = make_single_null()
+    fold("mapped.nc", "mapped_two_rows.nc")
+    fold("single_null_mapped.nc", "single_null_two_rows.nc")
+    build_and_log("ShiftedCell")
+    failures = []
+
+    def compare(label, result, reference, variables):
+        for var in variables:
+            error = np.max(np.abs(result[var] - reference[var]))
+            print(f"{label}: {var} differs by {error:.2e}")
+            if error > TOLERANCE:
+                failures.append(f"{label}: {var} differs by {error:.2e}")
+
+    # Closed slab: ShiftedMetric and the field two steps along
+    slices = ("f_up", "f_down", "f_up2", "f_down2")
+    structured = run(
+        "structured_myg2",
+        1,
+        "MYG=2 mesh:file=structured.nc mesh:paralleltransform:type=shifted",
+    )
+    expected = {}
+    for var, step in (("f_up", 1), ("f_down", -1), ("f_up2", 2), ("f_down2", -2)):
+        expected[var] = slice_at(step, zshift(X, (J + step) * DY) - zshift(X, J * DY))
+    compare("ShiftedMetric, MYG = 2", structured, expected, slices)
+    size = np.max(np.abs(expected["f_up2"] - expected["f_up"]))
+    print(f"the second step changes the slices by up to {size:.2f}")
+    if size < 0.1:
+        failures.append(f"the second step is too small to test ({size:.2e})")
+    for nproc in (1, 2):
+        mapped = run(
+            f"mapped_myg2_np{nproc}",
+            nproc,
+            f"MYG=2 NXPE={nproc} mesh:file=mapped_two_rows.nc "
+            "mesh:paralleltransform:type=shiftedcell",
+        )
+        label = f"mapped, MYG = 2, {nproc} rank(s)"
+        if mapped["ybndry_second"] != 0:
+            failures.append(f"{label}: closed field lines have boundary points")
+        mapped = unfold(mapped, slices + RADIAL)
+        reference = {var: structured[var][xs, ys] for var in slices}
+        compare(label, mapped, reference | expected_radial(F, xs, ys), slices + RADIAL)
+
+    # Single null: the field two steps along, and at the targets the
+    # third-order Dirichlet condition: the quadratic through the target value
+    # half a cell beyond the last cell, that cell and the one before it, one
+    # and two cells beyond the last cell
+    x = np.broadcast_to(np.arange(NX)[:, None], (NX, SN_NY))
+    expected, ends_first, ends_second = {}, {}, {}
+    for var, step in (("f_up", 1), ("f_down", -1)):
+        yn, dzeta = single_null_neighbours(step)
+        angle = (np.maximum(yn, 0) * SN_DY)[..., None]
+        expected[var] = field(x[..., None], angle, Z + dzeta[..., None])
+        ends_first[var] = yn < 0
+        second, dzeta2, ends_second[var] = two_steps(step)
+        angle = (np.maximum(second, 0) * SN_DY)[..., None]
+        expected[var + "2"] = field(x[..., None], angle, Z + dzeta2[..., None])
+    along = dict(expected)
+    for var, other in (("f_up", "f_down"), ("f_down", "f_up")):
+        yn, dzeta = single_null_neighbours(1 if var == "f_up" else -1)
+        first = np.maximum(yn, 0)
+        at_target = ends_first[var][..., None]
+        one = 8 / 3 * TARGET_VALUE - 2 * f + along[other] / 3
+        two = 8 * TARGET_VALUE - 9 * f + 2 * along[other]
+        expected[var] = np.where(at_target, one, along[var])
+        # A line that ends after its first step: the second slice is the
+        # first slice of the cell at the target, at the z the line reaches
+        modes = np.fft.rfft(one[x, first], axis=-1)
+        phase = np.exp(1j * np.arange(NZ // 2 + 1) * dzeta[..., None])
+        shifted = np.fft.irfft(modes * phase, NZ, axis=-1)
+        second = np.where(ends_second[var][..., None], shifted, along[var + "2"])
+        expected[var + "2"] = np.where(at_target, two, second)
+    size = np.max(np.abs(expected["f_up2"] - along["f_up2"]))
+    print(f"the targets change the second slices by up to {size:.2f}")
+    if size < 0.1:
+        failures.append(f"the targets are too small to test ({size:.2e})")
+
+    # NZ points per cell at a target and per cell one step before it
+    points = 2 * NX * NZ
+    expected_points = {"points_xin_fwd": 0, "points_xin_bwd": 0}
+    expected_points |= {"points_xout_fwd": points, "points_xout_bwd": points}
+    expected_points |= {"ybndry_up": points, "ybndry_down": points}
+    expected_points |= {"ybndry_second": points}
+    for nproc in (1, 2):
+        mapped = run(
+            f"single_null_mapped_myg2_np{nproc}",
+            nproc,
+            f"MYG=2 NXPE={nproc} mesh:file=single_null_two_rows.nc "
+            "mesh:paralleltransform:type=shiftedcell",
+        )
+        label = f"single null map, MYG = 2, {nproc} rank(s)"
+        found = {var: mapped[var] for var in COUNTS}
+        if found != expected_points:
+            failures.append(f"{label}: target points {found}, not {expected_points}")
+        mapped = unfold(mapped, slices + RADIAL)
+        reference = {var: expected[var][sn_xs, sn_ys] for var in slices}
+        reference |= expected_radial(f, sn_xs, sn_ys)
+        compare(label, mapped, reference, slices + RADIAL)
     assert not failures, failures

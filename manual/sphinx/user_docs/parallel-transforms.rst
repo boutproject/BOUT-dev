@@ -218,9 +218,23 @@ holds the cell's own values. As on FCI meshes, the default Y boundary
 iterator visits only the outer regions, so targets are normally marked
 with ``nx``.
 
+With ``MYG = 2`` the second slices are the neighbours' neighbours, at the
+sum of the two angles. A field line that ends after its first step gets
+its boundary point one and a half cells away, so parallel boundary
+conditions set both of its slices beyond that point.
+
+The neighbours across the flux surfaces can be given too, as 2D
+variables ``xmap_inner_x``, ``xmap_inner_y``, ``xmap_outer_x`` and
+``xmap_outer_y``: the cell at X-1 and at X+1 of the structured grid the
+cells came from, indexed as above, at the same Z; outside the interior
+if there is none. Operators get their values with
+``ShiftedCell::radialNeighbours`` (the cell's own values where there is
+no neighbour), and ``hasInner`` and ``hasOuter`` tell where there is one.
+
 As with the FCI method, fields cannot be transformed to a field-aligned
-grid, ``MYG = 1``, and with 3D metrics the metric at the neighbours is
-read from the grid file (``forward_g_22`` etc.; these may be 2D), as are
+grid, and with 3D metrics the metric at the neighbours is
+read from the grid file (``forward_g_22`` etc., ``forward_g_22_2`` for
+the second slices; these may be 2D), as are
 the Y faces (``g_22_cell_ylow``, ``By``, ``By_cell_ylow`` etc.). The area
 of a Y face is taken from the cell on one side, so a cell and its
 neighbours along the field must have the same ``dx``, as on a
