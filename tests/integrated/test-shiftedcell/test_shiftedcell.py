@@ -203,7 +203,9 @@ def test_shiftedcell():
     xs, ys = make_grids()
     build_and_log("ShiftedCell")
 
-    structured = run("structured", 1, "mesh:file=structured.nc")
+    structured = run(
+        "structured", 1, "mesh:file=structured.nc mesh:paralleltransform:type=shifted"
+    )
     # Expected slices: the field at the neighbour, at the z the field line reaches
     expected = {}
     for var, step in (("f_up", 1), ("f_down", -1)):
@@ -374,7 +376,12 @@ def test_shiftedcell_single_null():
         targets[var] = (yn < 0)[..., None]
 
     failures = []
-    structured = run("single_null", SN_NYPE, f"NYPE={SN_NYPE} mesh:file=single_null.nc")
+    structured = run(
+        "single_null",
+        SN_NYPE,
+        f"NYPE={SN_NYPE} mesh:file=single_null.nc "
+        "mesh:paralleltransform:type=shifted",
+    )
     for var in ("f_up", "f_down"):
         # Away from the targets, where ShiftedMetric's slices use y guard cells
         difference = np.abs(structured[var] - expected[var])

@@ -6,6 +6,3 @@ MYG = 1
 
 [mesh]
 file = "structured.nc"
-
-[mesh:paralleltransform]
-type = shifted
