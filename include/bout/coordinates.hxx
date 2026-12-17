@@ -479,6 +479,9 @@ public:
   void recalculateAndReset(bool recalculate_staggered,
                            bool force_interpolate_from_centre);
 
+  bool is_set_g_12() const { return is_set_g_12_; }
+  bool is_set_g_23() const { return is_set_g_23_; }
+
   FieldMetric recalculateJacobian() const;
 
   /// Return the `bout::boundary::YBoundary` with \p name.
@@ -511,6 +514,11 @@ private:
 
   /// Handles calculation of yup and ydown
   std::unique_ptr<ParallelTransform> transform{nullptr};
+
+  //true if g_12 is non-zero somewhere (all ranks)
+  bool is_set_g_12_{true};
+  bool is_set_g_23_{true};
+  void updateOffDiagonalFlags(); // declaration only
 
   /// Cache variable for `zlength`. Invalidated when
   /// `Coordinates::recalculateAndReset` is called

@@ -102,19 +102,17 @@ Vector3D Grad_perp(const Field3D& f, CELL_LOC outloc, const std::string& method)
   Coordinates* metric = f.getCoordinates(outloc);
 
   Vector3D result(f.getMesh());
-  if (f.isFci()) {
-    // Fci does not use g_12 or g_23!
-    result.x = DDX(f, outloc, method);
-    result.z = DDZ(f, outloc, method);
 
-  } else {
-    result.x =
-        DDX(f, outloc, method)
-        - metric->g_12() * DDY(f, outloc, method) / SQ(metric->J() * metric->Bxy());
-    result.z =
-        DDZ(f, outloc, method)
-        - metric->g_23() * DDY(f, outloc, method) / SQ(metric->J() * metric->Bxy());
-  }
+  result.x = metric->is_set_g_12() ? DDX(f, outloc, method)
+                                         - metric->g_12() * DDY(f, outloc, method)
+                                               / SQ(metric->J() * metric->Bxy())
+                                   : DDX(f, outloc, method);
+
+  result.z = metric->is_set_g_23() ? DDZ(f, outloc, method)
+                                         - metric->g_23() * DDY(f, outloc, method)
+                                               / SQ(metric->J() * metric->Bxy())
+                                   : DDZ(f, outloc, method);
+
   result.y = 0.0;
   result.setLocation(result.x.getLocation());
 
