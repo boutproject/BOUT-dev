@@ -379,8 +379,7 @@ def test_shiftedcell_single_null():
     structured = run(
         "single_null",
         SN_NYPE,
-        f"NYPE={SN_NYPE} mesh:file=single_null.nc "
-        "mesh:paralleltransform:type=shifted",
+        f"NYPE={SN_NYPE} mesh:file=single_null.nc mesh:paralleltransform:type=shifted",
     )
     for var in ("f_up", "f_down"):
         # Away from the targets, where ShiftedMetric's slices use y guard cells

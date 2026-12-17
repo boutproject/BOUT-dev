@@ -13,6 +13,7 @@
 #include "bout/field_data.hxx"
 #include "bout/options.hxx"
 #include "bout/unused.hxx"
+#include "bout/utils.hxx"
 
 #include <memory>
 #include <vector>
@@ -362,6 +363,10 @@ class ShiftedCell : public ParallelTransform {
 public:
   ShiftedCell(Mesh& mesh, BoutReal zlength, Options* opt = nullptr);
   ~ShiftedCell() override;
+  ShiftedCell(const ShiftedCell&) = delete;
+  ShiftedCell& operator=(const ShiftedCell&) = delete;
+  ShiftedCell(ShiftedCell&&) = delete;
+  ShiftedCell& operator=(ShiftedCell&&) = delete;
 
   /// Neighbour columns along the field, shifted in z with FFTs
   void calcParallelSlices(Field3D& f) override;

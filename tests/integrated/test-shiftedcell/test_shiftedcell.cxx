@@ -10,13 +10,16 @@
 
 #include "bout/bout.hxx"
 #include "bout/boutcomm.hxx"
+#include "bout/boutexception.hxx"
 #include "bout/coordinates.hxx"
 #include "bout/difops.hxx"
+#include "bout/field.hxx"
 #include "bout/field3d.hxx"
 #include "bout/globals.hxx"
 #include "bout/mesh.hxx"
 #include "bout/options.hxx"
 #include "bout/options_io.hxx"
+#include "bout/region.hxx"
 #include "bout/yboundary_regions.hxx"
 
 #include <fmt/format.h>

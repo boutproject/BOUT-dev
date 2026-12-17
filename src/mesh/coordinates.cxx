@@ -928,8 +928,8 @@ void Coordinates::setParallelTransform(Options* options) {
     if (location != CELL_CENTRE) {
       throw BoutException("ShiftedCell is not available on staggered grids.");
     }
-    transform = bout::utils::make_unique<ShiftedCell>(
-        *localmesh, getUniform(zlength()), ptoptions);
+    transform = bout::utils::make_unique<ShiftedCell>(*localmesh, getUniform(zlength()),
+                                                      ptoptions);
 
   } else if (ptstr == "fci") {
 

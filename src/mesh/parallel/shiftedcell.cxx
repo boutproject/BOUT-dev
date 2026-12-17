@@ -7,15 +7,25 @@
 #include "fci_comm.hxx"
 
 #include "bout/paralleltransform.hxx"
+#include <bout/array.hxx>
+#include <bout/assert.hxx>
+#include <bout/boundary_region.hxx>
 #include <bout/boundary_region_iter.hxx>
+#include <bout/bout_types.hxx>
 #include <bout/boutexception.hxx>
 #include <bout/constants.hxx>
+#include <bout/dcomplex.hxx>
 #include <bout/fft.hxx>
+#include <bout/field2d.hxx>
+#include <bout/field3d.hxx>
 #include <bout/mesh.hxx>
+#include <bout/region.hxx>
+#include <bout/utils.hxx>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fmt/format.h>
 #include <memory>
 #include <string>
 #include <utility>
@@ -43,7 +53,7 @@ ShiftedCell::ShiftedCell(Mesh& m, BoutReal zlength_in, Options* opt)
                         mesh.ystart);
   }
 
-  const int nmodes = mesh.LocalNz / 2 + 1;
+  const int nmodes = (mesh.LocalNz / 2) + 1;
   // Global x indices of the cells that can be neighbours
   const int interior_begin = mesh.xstart;
   const int interior_end = mesh.GlobalNx - mesh.xstart;
@@ -90,7 +100,8 @@ ShiftedCell::ShiftedCell(Mesh& m, BoutReal zlength_in, Options* opt)
         if (x >= mesh.xstart and x <= mesh.xend) {
           auto& target = (gx < interior_begin) ? inner : outer;
           for (int z = 0; z < mesh.LocalNz; ++z) {
-            target->add_point(x, y, z, x, y + (0.5 * y_offset), z, 0.5, 1, y_offset);
+            target->add_point(x, y, z, x, y + (0.5 * y_offset), z, 0.5, 1,
+                              static_cast<signed char>(y_offset));
           }
         }
         continue;
@@ -148,10 +159,11 @@ ShiftedCell::ShiftedCell(Mesh& m, BoutReal zlength_in, Options* opt)
       const BoutReal here = dx(i.x(), i.y(), 0);
       const BoutReal there = dx_columns[IndG3D(source)];
       if (std::abs(there - here) > 1e-12 * std::abs(here)) {
-        throw BoutException("shiftedcell: dx is {:e} in cell ({:d}, {:d}) but {:e} in its "
-                            "neighbour along the field (y offset {:d}); the y faces "
-                            "need the same dx on both sides",
-                            here, i.x(), i.y(), there, slice.y_offset);
+        throw BoutException(
+            "shiftedcell: dx is {:e} in cell ({:d}, {:d}) but {:e} in its "
+            "neighbour along the field (y offset {:d}); the y faces "
+            "need the same dx on both sides",
+            here, i.x(), i.y(), there, slice.y_offset);
       }
     }
   }
@@ -184,7 +196,7 @@ void ShiftedCell::calcParallelSlices(Field3D& f) {
 
   const auto columns = gather->communicate(f);
   const int nz = mesh.LocalNz;
-  const int nmodes = nz / 2 + 1;
+  const int nmodes = (nz / 2) + 1;
   Array<dcomplex> modes(nmodes);
 
   for (const auto& slice : slices) {
