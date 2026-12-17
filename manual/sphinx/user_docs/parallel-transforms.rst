@@ -225,7 +225,6 @@ the Y faces (``g_22_cell_ylow``, ``By``, ``By_cell_ylow`` etc.). The area
 of a Y face is taken from the cell on one side, so a cell and its
 neighbours along the field must have the same ``dx``, as on a
 field-aligned mesh; this is checked when the transform is created.
-``zoidberg.shiftedcell`` writes such grids from structured tokamak grids.
 
 .. _sec-fci:
 
