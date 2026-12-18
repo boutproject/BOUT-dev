@@ -48,9 +48,13 @@ ShiftedCell::ShiftedCell(Mesh& m, BoutReal zlength_in, Options* opt)
       gather(std::make_unique<GlobalField3DAccess>(&m)) {
   ShiftedCell::checkInputGrid();
 
-  if (mesh.ystart != 1) {
-    throw BoutException("paralleltransform type shiftedcell needs MYG = 1, not {}",
+  if (mesh.ystart > 1) {
+    throw BoutException("paralleltransform type shiftedcell needs MYG = 0 or 1, not {}",
                         mesh.ystart);
+  }
+  if (mesh.ystart == 0) {
+    // No y guard cells: no parallel slices and no targets
+    return;
   }
 
   const int nmodes = (mesh.LocalNz / 2) + 1;
@@ -193,6 +197,9 @@ void ShiftedCell::checkInputGrid() {
 void ShiftedCell::calcParallelSlices(Field3D& f) {
   ASSERT1(f.getDirectionY() == YDirectionType::Standard);
   f.splitParallelSlices();
+  if (slices.empty()) {
+    return;
+  }
 
   const auto columns = gather->communicate(f);
   const int nz = mesh.LocalNz;

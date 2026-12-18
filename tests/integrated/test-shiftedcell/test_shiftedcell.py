@@ -160,7 +160,7 @@ def make_grids():
     return xs, ys
 
 
-def run(name, nproc, args):
+def run(name, nproc, args, slices=True):
     path = pathlib.Path(name)
     path.mkdir(exist_ok=True)
     shutil.copy("data/BOUT.inp", path)
@@ -169,9 +169,10 @@ def run(name, nproc, args):
     )
     path.joinpath("run.log").write_text(out)
     assert status == 0, out
+    fields = ("f_up", "f_down", "grad_par") if slices else ()
     result = {
         var: collect(var, path=name, info=False, xguards=False, yguards=False)
-        for var in ("f_up", "f_down", "grad_par", "area_ylow")
+        for var in fields + ("area_ylow",)
     }
     return result | {var: int(collect(var, path=name, info=False)) for var in COUNTS}
 
@@ -270,6 +271,15 @@ def test_shiftedcell():
             print(f"{label}: y face area differs by {error:.2e}")
             if error > TOLERANCE:
                 failures.append(f"{label}: y face area differs by {error:.2e}")
+
+    # Without y guard cells (MYG = 0) there are no slices and no targets
+    myg0 = run(
+        "mapped_open_myg0",
+        2,
+        "NXPE=2 MYG=0 mesh:file=mapped_open.nc mesh:paralleltransform:type=shiftedcell",
+        slices=False,
+    )
+    check_points("MYG = 0", myg0, none)
 
     # The area of a y face is taken from the cell on one side, so a cell
     # whose dx differs from its neighbours' must be refused

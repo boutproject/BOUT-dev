@@ -219,12 +219,13 @@ iterator visits only the outer regions, so targets are normally marked
 with ``nx``.
 
 As with the FCI method, fields cannot be transformed to a field-aligned
-grid, ``MYG = 1``, and with 3D metrics the metric at the neighbours is
-read from the grid file (``forward_g_22`` etc.; these may be 2D), as are
-the Y faces (``g_22_cell_ylow``, ``By``, ``By_cell_ylow`` etc.). The area
-of a Y face is taken from the cell on one side, so a cell and its
-neighbours along the field must have the same ``dx``, as on a
-field-aligned mesh; this is checked when the transform is created.
+grid, ``MYG = 1`` (or ``MYG = 0``, without parallel slices or targets),
+and with 3D metrics the metric at the neighbours is read from the grid
+file (``forward_g_22`` etc.; these may be 2D), as are the Y faces
+(``g_22_cell_ylow``, ``By``, ``By_cell_ylow`` etc.). The area of a Y face
+is taken from the cell on one side, so a cell and its neighbours along
+the field must have the same ``dx``, as on a field-aligned mesh; this is
+checked when the transform is created.
 
 .. _sec-fci:
 

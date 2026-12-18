@@ -357,7 +357,8 @@ class GlobalField3DAccess;
  * As with FCI, the parallel slices are the only parallel connection, so
  * fields cannot be transformed to field-aligned form, and with 3D metrics
  * the metric at the neighbours is read from the grid file (forward_g_22
- * etc., which may be 2D). One y guard cell (MYG = 1).
+ * etc., which may be 2D). One y guard cell (MYG = 1), or none (MYG = 0:
+ * no parallel slices and no targets).
  */
 class ShiftedCell : public ParallelTransform {
 public:
