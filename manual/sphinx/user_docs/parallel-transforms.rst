@@ -232,13 +232,14 @@ if there is none. Operators get their values with
 no neighbour), and ``hasInner`` and ``hasOuter`` tell where there is one.
 
 As with the FCI method, fields cannot be transformed to a field-aligned
-grid, and with 3D metrics the metric at the neighbours is
-read from the grid file (``forward_g_22`` etc., ``forward_g_22_2`` for
-the second slices; these may be 2D), as are
-the Y faces (``g_22_cell_ylow``, ``By``, ``By_cell_ylow`` etc.). The area
-of a Y face is taken from the cell on one side, so a cell and its
-neighbours along the field must have the same ``dx``, as on a
-field-aligned mesh; this is checked when the transform is created.
+grid (with ``MYG = 0`` there are no parallel slices or targets), and
+with 3D metrics the metric at the neighbours is read from the grid file
+(``forward_g_22`` etc., ``forward_g_22_2`` for the second slices; these
+may be 2D), as are the Y faces (``g_22_cell_ylow``, ``By``,
+``By_cell_ylow`` etc.). The area of a Y face is taken from the cell on
+one side, so a cell and its neighbours along the field must have the
+same ``dx``, as on a field-aligned mesh; this is checked when the
+transform is created.
 
 .. _sec-fci:
 

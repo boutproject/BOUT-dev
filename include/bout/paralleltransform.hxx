@@ -366,7 +366,8 @@ class GlobalField3DAccess;
  * the metric at the neighbours is read from the grid file (forward_g_22
  * etc., which may be 2D). With MYG = 2 the second slices are the
  * neighbours' neighbours; a field line that ends after its first step has
- * its target point one and a half cells away.
+ * its target point one and a half cells away. With MYG = 0 there are no
+ * parallel slices and no targets.
  */
 class ShiftedCell : public ParallelTransform {
 public:

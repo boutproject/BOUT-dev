@@ -8,7 +8,8 @@
 // boundary iterator visits, are written too, and the area of the lower y
 // face of each cell. With two y guard cells also the slices two steps
 // along, and where the grid has them the values in each cell's radial
-// neighbours.
+// neighbours. With MYG = 0 there are no slices, and only the counts, the
+// areas and the radial neighbours are written.
 
 #include "bout/bout.hxx"
 #include "bout/boutcomm.hxx"
@@ -47,20 +48,20 @@ int main(int argc, char** argv) {
       throw BoutException("f_test not in the grid file");
     }
     mesh->communicate(f); // Also calculates the parallel slices
-    // Value 0.3 at the targets (no effect where there are none)
-    f.applyParallelBoundary("parallel_dirichlet_o3(0.3)");
-
-    Field3D up{zeroFrom(f)};
-    Field3D down{zeroFrom(f)};
-    BOUT_FOR(i, f.getRegion("RGN_NOBNDRY")) {
-      up[i] = f.yup()[i.yp()];
-      down[i] = f.ydown()[i.ym()];
-    }
-
     Options dump;
-    dump["f_up"] = up;
-    dump["f_down"] = down;
-    dump["grad_par"] = Grad_par(f);
+    if (mesh->ystart > 0) {
+      // Value 0.3 at the targets (no effect where there are none)
+      f.applyParallelBoundary("parallel_dirichlet_o3(0.3)");
+      Field3D up{zeroFrom(f)};
+      Field3D down{zeroFrom(f)};
+      BOUT_FOR(i, f.getRegion("RGN_NOBNDRY")) {
+        up[i] = f.yup()[i.yp()];
+        down[i] = f.ydown()[i.ym()];
+      }
+      dump["f_up"] = up;
+      dump["f_down"] = down;
+      dump["grad_par"] = Grad_par(f);
+    }
     dump["area_ylow"] = f.getCoordinates()->cell_area_ylow();
 
     // With two y guard cells: the slices two steps along the field

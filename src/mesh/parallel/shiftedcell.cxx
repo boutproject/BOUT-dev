@@ -49,11 +49,15 @@ ShiftedCell::ShiftedCell(Mesh& m, BoutReal zlength_in, Options* opt)
       gather(std::make_unique<GlobalField3DAccess>(&m)) {
   ShiftedCell::checkInputGrid();
 
-  if (mesh.ystart < 1) {
-    throw BoutException("paralleltransform type shiftedcell needs MYG >= 1");
+  if (mesh.ystart > 2) {
+    throw BoutException(
+        "paralleltransform type shiftedcell needs MYG = 0, 1 or 2, not {}", mesh.ystart);
   }
-
   readRadialNeighbours();
+  if (mesh.ystart == 0) {
+    // No y guard cells: no parallel slices and no targets
+    return;
+  }
 
   const int nmodes = (mesh.LocalNz / 2) + 1;
   // Global x indices of the cells that can be neighbours
@@ -232,20 +236,6 @@ ShiftedCell::ShiftedCell(Mesh& m, BoutReal zlength_in, Options* opt)
           columnPosition(*gather, slice.source(i.x(), i.y()), mesh.LocalNz);
     }
   }
-  if (radial_gather != nullptr) {
-    // Sets up the exchange, so that the places are known
-    radial_gather->communicate(Field3D{0.0, &mesh});
-    radial_inner_at.reallocate(mesh.LocalNx, mesh.LocalNy);
-    radial_outer_at.reallocate(mesh.LocalNx, mesh.LocalNy);
-    radial_inner_at = -1;
-    radial_outer_at = -1;
-    BOUT_FOR_SERIAL(i, mesh.getRegion2D("RGN_NOBNDRY")) {
-      radial_inner_at(i.x(), i.y()) =
-          columnPosition(*radial_gather, radial_inner(i.x(), i.y()), mesh.LocalNz);
-      radial_outer_at(i.x(), i.y()) =
-          columnPosition(*radial_gather, radial_outer(i.x(), i.y()), mesh.LocalNz);
-    }
-  }
 }
 
 void ShiftedCell::readRadialNeighbours() {
@@ -285,6 +275,19 @@ void ShiftedCell::readRadialNeighbours() {
       (*source)(i.x(), i.y()) = radial_gather->xyzglobal(gx, gy, 0).ind;
     }
   }
+
+  // Sets up the exchange, so that the places of the columns are known
+  radial_gather->communicate(Field3D{0.0, &mesh});
+  radial_inner_at.reallocate(mesh.LocalNx, mesh.LocalNy);
+  radial_outer_at.reallocate(mesh.LocalNx, mesh.LocalNy);
+  radial_inner_at = -1;
+  radial_outer_at = -1;
+  BOUT_FOR_SERIAL(i, mesh.getRegion2D("RGN_NOBNDRY")) {
+    radial_inner_at(i.x(), i.y()) =
+        columnPosition(*radial_gather, radial_inner(i.x(), i.y()), mesh.LocalNz);
+    radial_outer_at(i.x(), i.y()) =
+        columnPosition(*radial_gather, radial_outer(i.x(), i.y()), mesh.LocalNz);
+  }
 }
 
 void ShiftedCell::radialNeighbours(const Field3D& f, Field3D& inner,
@@ -323,6 +326,9 @@ void ShiftedCell::checkInputGrid() {
 void ShiftedCell::calcParallelSlices(Field3D& f) {
   ASSERT1(f.getDirectionY() == YDirectionType::Standard);
   f.splitParallelSlices();
+  if (slices.empty()) {
+    return;
+  }
 
   const auto columns = gather->communicate(f);
   const int nz = mesh.LocalNz;
