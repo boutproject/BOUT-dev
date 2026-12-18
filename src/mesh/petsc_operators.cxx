@@ -419,10 +419,18 @@ PetscOperators::Parallel PetscOperators::getParallel() const {
                   std::move(Restrict_minus), std::move(Restrict_plus)};
 }
 
-Field3D PetscOperators::Parallel::Div_par_K_Grad_par(const Field3D& K,
-                                                     const Field3D& f) const {
-  const auto grad_plus = Grad_plus(f);
-  const auto grad_minus = Grad_minus(f);
+Field3D PetscOperators::Parallel::Div_par_K_Grad_par(const Field3D& K, const Field3D& f,
+                                                     bool bndry_flux) const {
+  Field3D f_legs = f;
+  if (!bndry_flux) {
+    // Deep copy
+    f_legs = copy(f);
+    // First thought about using Neumann(f), but seems to be more expensive.
+    f_legs.applyParallelBoundary("parallel_neumann_o1");
+  }
+
+  const auto grad_plus = Grad_plus(f_legs);
+  const auto grad_minus = Grad_minus(f_legs);
   const auto K_plus = Interp_plus(K);
   const auto K_minus = Interp_minus(K);
 

@@ -977,8 +977,10 @@ public:
     ///
     /// @param K Diffusion coefficient field; must have parallel slices allocated.
     /// @param f Field to differentiate; must have parallel slices allocated.
+    /// @param bndry_flux Boundary flux flag; Default true. Can be used to set parallel gradients at the boundaries to zero and turn off boundary fluxes.
     /// @returns Field3D containing Div_par(K * Grad_par(f)) at interior cells.
-    Field3D Div_par_K_Grad_par(const Field3D& K, const Field3D& f) const;
+    Field3D Div_par_K_Grad_par(const Field3D& K, const Field3D& f,
+                               bool bndry_flux = true) const;
   };
 
   /// @brief Assemble and return the full set of parallel SOM operators.
