@@ -22,6 +22,7 @@
 
 #include "bout/build_defines.hxx"
 
+#include "bout/fft.hxx"
 #include "bout/traits.hxx"
 #include <bout/index_derivs.hxx>
 #include <bout/mesh.hxx>
@@ -444,7 +445,7 @@ public:
 
     BOUT_OMP_PERF(parallel)
     {
-      Array<dcomplex> cv(ncz / 2 + 1);
+      bout::fft::SinglePlanZ cv(*theMesh);
       const BoutReal kwaveFac = TWOPI / ncz;
 
       // Note we lookup a 2D region here even though we're operating on a Field3D
@@ -457,18 +458,18 @@ public:
       // here,
       // but should be ok for now.
       BOUT_FOR_INNER(i, theMesh->getRegion2D(region)) {
-        auto i3D = theMesh->ind2Dto3D(i, 0);
-        rfft(&var[i3D], ncz, cv.begin()); // Forward FFT
+        auto i3D = theMesh->ind2Dto3D(i, theMesh->zstart);
+        cv.forward(var[i3D]);
 
         for (int jz = 0; jz <= kmax; jz++) {
           const BoutReal kwave = jz * kwaveFac; // wave number is 1/[rad]
           cv[jz] *= dcomplex(0, kwave);
         }
-        for (int jz = kmax + 1; jz <= ncz / 2; jz++) {
+        for (int jz = kmax + 1; jz < cv.nmodes(); jz++) {
           cv[jz] = 0.0;
         }
 
-        irfft(cv.begin(), ncz, &result[i3D]); // Reverse FFT
+        cv.reverse(result[i3D]);
       }
     }
   }
@@ -502,7 +503,7 @@ public:
 
     BOUT_OMP_PERF(parallel)
     {
-      Array<dcomplex> cv(ncz / 2 + 1);
+      bout::fft::SinglePlanZ cv(*theMesh);
       const BoutReal kwaveFac = TWOPI / ncz;
 
       // Note we lookup a 2D region here even though we're operating on a Field3D
@@ -516,17 +517,17 @@ public:
       // but should be ok for now.
       BOUT_FOR_INNER(i, theMesh->getRegion2D(region)) {
         auto i3D = theMesh->ind2Dto3D(i, 0);
-        rfft(&var[i3D], ncz, cv.begin()); // Forward FFT
+        cv.forward(var[i3D]);
 
         for (int jz = 0; jz <= kmax; jz++) {
           const BoutReal kwave = jz * kwaveFac; // wave number is 1/[rad]
           cv[jz] *= -kwave * kwave;
         }
-        for (int jz = kmax + 1; jz <= ncz / 2; jz++) {
+        for (int jz = kmax + 1; jz < cv.nmodes(); jz++) {
           cv[jz] = 0.0;
         }
 
-        irfft(cv.begin(), ncz, &result[i3D]); // Reverse FFT
+        cv.reverse(result[i3D]);
       }
     }
   }

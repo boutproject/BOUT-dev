@@ -2,6 +2,7 @@
 #define LAPLACEXZ_CYCLIC_HXX
 
 #include "bout/build_defines.hxx"
+#include "bout/fft.hxx"
 #include "bout/invert/laplacexz.hxx"
 
 #if BOUT_USE_METRIC_3D
@@ -32,9 +33,9 @@ public:
 
 private:
   int xstart, xend;
-  int nmode, nloc, nsys;
+  int nloc, nsys;
   Matrix<dcomplex> acoef, bcoef, ccoef, xcmplx, rhscmplx;
-  Array<dcomplex> k1d, k1d_2;
+  bout::fft::SinglePlanZ k1d, k1d_2;
   std::unique_ptr<CyclicReduce<dcomplex>> cr; ///< Tridiagonal solver
 
   int inner_boundary_flags; ///< Flags to set inner boundary condition

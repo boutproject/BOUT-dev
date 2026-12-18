@@ -711,8 +711,6 @@ Field3D filter(const Field3D& var, int N0, const std::string& rgn) {
   bout::fft::assertZSerial(*var.getMesh(), "`filter`");
   checkData(var);
 
-  int ncz = var.getNz();
-
   Field3D result{emptyFrom(var)};
 
   const auto region_str = toString(rgn);
@@ -725,21 +723,20 @@ Field3D filter(const Field3D& var, int N0, const std::string& rgn) {
 
   BOUT_OMP_PERF(parallel)
   {
-    Array<dcomplex> f(ncz / 2 + 1);
+    const Mesh& mesh = *var.getMesh();
+    bout::fft::SinglePlanZ fft(mesh);
 
     BOUT_FOR_INNER(i, region) {
-      // Forward FFT
-      rfft(var(i.x(), i.y()), ncz, f.begin());
+      fft.forward(var(i.x(), i.y(), mesh.zstart));
 
-      for (int jz = 0; jz <= ncz / 2; jz++) {
+      for (int jz = 0; jz < fft.nmodes(); jz++) {
         if (jz != N0) {
           // Zero this component
-          f[jz] = 0.0;
+          fft[jz] = 0.0;
         }
       }
 
-      // Reverse FFT
-      irfft(f.begin(), ncz, result(i.x(), i.y()));
+      fft.reverse(result(i.x(), i.y(), mesh.zstart));
     }
   }
 
@@ -756,7 +753,7 @@ Field3D lowPass(const Field3D& var, int zmax, bool keep_zonal, const std::string
 
   bout::fft::assertZSerial(*var.getMesh(), "`lowPass`");
   checkData(var);
-  int ncz = var.getNz();
+  const int ncz = var.getMesh()->GlobalNzNoBoundaries;
 
   if (((zmax >= ncz / 2) || (zmax < 0)) && keep_zonal) {
     // Removing nothing
@@ -775,23 +772,23 @@ Field3D lowPass(const Field3D& var, int zmax, bool keep_zonal, const std::string
 
   BOUT_OMP_PERF(parallel)
   {
-    Array<dcomplex> f(ncz / 2 + 1);
+    const Mesh& mesh = *var.getMesh();
+    bout::fft::SinglePlanZ fft(mesh);
 
     BOUT_FOR_INNER(i, region) {
-      // Take FFT in the Z direction
-      rfft(var(i.x(), i.y()), ncz, f.begin());
+      fft.forward(var(i, mesh.zstart));
 
       // Filter in z
-      for (int jz = zmax + 1; jz <= ncz / 2; jz++) {
-        f[jz] = 0.0;
+      for (int jz = zmax + 1; jz < fft.nmodes(); jz++) {
+        fft[jz] = 0.0;
       }
 
       // Filter zonal mode
       if (!keep_zonal) {
-        f[0] = 0.0;
+        fft[0] = 0.0;
       }
-      // Reverse FFT
-      irfft(f.begin(), ncz, result(i.x(), i.y()));
+
+      fft.reverse(result(i, mesh.zstart));
     }
   }
 
@@ -806,26 +803,24 @@ void shiftZ(Field3D& var, int jx, int jy, double zangle) {
   bout::fft::assertZSerial(*var.getMesh(), "`shiftZ`");
   checkData(var);
   var.allocate(); // Ensure that var is unique
-  Mesh* localmesh = var.getMesh();
+  const Mesh& localmesh = *var.getMesh();
 
-  int ncz = localmesh->LocalNz;
-  if (ncz == 1) {
+  bout::fft::SinglePlanZ fft(localmesh);
+  if (fft.nmodes() == 1) {
     return; // Shifting doesn't do anything
   }
 
-  Array<dcomplex> v(ncz / 2 + 1);
+  fft.forward(var(jx, jy, localmesh.zstart));
 
-  rfft(&(var(jx, jy, 0)), ncz, v.begin()); // Forward FFT
-
-  BoutReal zlength = var.getCoordinates()->zlength()(jx, jy);
+  const BoutReal zlength = var.getCoordinates()->zlength()(jx, jy);
 
   // Apply phase shift
-  for (int jz = 1; jz <= ncz / 2; jz++) {
-    BoutReal kwave = jz * 2.0 * PI / zlength; // wave number is 1/[rad]
-    v[jz] *= dcomplex(cos(kwave * zangle), -sin(kwave * zangle));
+  for (int jz = 1; jz < fft.nmodes(); jz++) {
+    const BoutReal kwave = jz * 2.0 * PI / zlength; // wave number is 1/[rad]
+    fft[jz] *= dcomplex(cos(kwave * zangle), -sin(kwave * zangle));
   }
 
-  irfft(v.begin(), ncz, &(var(jx, jy, 0))); // Reverse FFT
+  fft.reverse(var(jx, jy, localmesh.zstart));
 }
 
 void shiftZ(Field3D& var, double zangle, const std::string& rgn) {

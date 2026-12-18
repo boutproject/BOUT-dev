@@ -80,6 +80,7 @@ public:
 private:
   Field2D A{1.0}, B{0.0};
 
+  /// Number of k equations to solve for each x location
   int nsys;
 };
 
