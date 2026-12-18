@@ -131,7 +131,8 @@ protected:
     /// Edit distance from original search term
     std::string::size_type distance;
     /// Comparison operator so this works in a std::multiset
-    // Explicit comparisons avoid NVCC/libstdc++ constexpr issues with std::string.
+    // Explicit comparisons preserve member order (name, then distance) and avoid
+    // NVCC/libstdc++ constexpr issues with defaulted comparisons of std::string.
     auto operator<=>(const FuzzyMatch& rhs) const {
       if (const auto order = name <=> rhs.name; order != 0) {
         return order;
