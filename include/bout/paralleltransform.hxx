@@ -6,12 +6,17 @@
 #ifndef BOUT_PARALLELTRANSFORM_H
 #define BOUT_PARALLELTRANSFORM_H
 
+#include "bout/assert.hxx"
 #include "bout/bout_types.hxx"
 #include "bout/dcomplex.hxx"
 #include "bout/field3d.hxx"
 #include "bout/field_data.hxx"
 #include "bout/options.hxx"
 #include "bout/unused.hxx"
+#include "bout/utils.hxx"
+
+#include <memory>
+#include <vector>
 
 class Mesh;
 
@@ -325,6 +330,131 @@ private:
   /// @return The shifted parallel slices
   std::vector<Field3D> shiftZ(const Field3D& f,
                               const std::vector<ParallelSlicePhase>& phases) const;
+};
+
+class GlobalField3DAccess;
+
+/*!
+ * Shifted metric for meshes whose cells are not stored in field-line order
+ * along y, e.g. unstructured meshes in x and y with a structured z
+ * (`type = shiftedcell`). The neighbour of each cell along the magnetic
+ * field is given by a map in the grid file, and the toroidal shift to it is
+ * applied with FFTs in z, as ShiftedMetric does for the neighbour at y +- 1.
+ * The map depends only on x and y, so the grid data do not grow with nz.
+ *
+ * Grid variables (2D), for `forward` and `backward`:
+ *  - pmap_<dir>_x, pmap_<dir>_y: global x index (with guard cells) and y
+ *    index (without) of the neighbour. Where the field line ends on a
+ *    target, pmap_<dir>_x is below the interior (-1) or beyond it (nx), as
+ *    xt_prime on FCI grids: the cell gets a point half a cell away in the
+ *    inner or outer parallel boundary region, where parallel boundary
+ *    conditions set its slice (until then, and in x guard cells without a
+ *    neighbour, the slice holds the cell's own values);
+ *  - pmap_<dir>_dzeta: toroidal angle by which the field line advances from
+ *    the cell to that neighbour; across a branch cut this includes the
+ *    twist-shift angle, so no ShiftAngle is needed.
+ *
+ * Optionally (2D), for `inner` and `outer`:
+ *  - xmap_<side>_x, xmap_<side>_y: the cell's neighbour across the flux
+ *    surfaces, at x - 1 (inner) and x + 1 (outer) of the structured grid the
+ *    cells came from, indexed as pmap; outside the interior if there is none.
+ *    The neighbour is at the same z. Operators get its values from
+ *    radialNeighbours().
+ *
+ * As with FCI, the parallel slices are the only parallel connection, so
+ * fields cannot be transformed to field-aligned form, and with 3D metrics
+ * the metric at the neighbours is read from the grid file (forward_g_22
+ * etc., which may be 2D). With MYG = 2 the second slices are the
+ * neighbours' neighbours; a field line that ends after its first step has
+ * its target point one and a half cells away. With MYG = 0 there are no
+ * parallel slices and no targets.
+ */
+class ShiftedCell : public ParallelTransform {
+public:
+  ShiftedCell(Mesh& mesh, BoutReal zlength, Options* opt = nullptr);
+  ~ShiftedCell() override;
+  ShiftedCell(const ShiftedCell&) = delete;
+  ShiftedCell& operator=(const ShiftedCell&) = delete;
+  ShiftedCell(ShiftedCell&&) = delete;
+  ShiftedCell& operator=(ShiftedCell&&) = delete;
+
+  /// Neighbour columns along the field, shifted in z with FFTs
+  void calcParallelSlices(Field3D& f) override;
+
+  using ParallelTransform::fromFieldAligned;
+  using ParallelTransform::toFieldAligned;
+  Field3D toFieldAligned(const Field3D& UNUSED(f),
+                         const std::string& UNUSED(region) = "RGN_ALL") override {
+    throw BoutException("shiftedcell cannot transform into field aligned grid");
+  }
+  FieldPerp toFieldAligned(const FieldPerp& UNUSED(f),
+                           const std::string& UNUSED(region) = "RGN_ALL") override {
+    throw BoutException("shiftedcell cannot transform into field aligned grid");
+  }
+  Field3D fromFieldAligned(const Field3D& UNUSED(f),
+                           const std::string& UNUSED(region) = "RGN_ALL") override {
+    throw BoutException("shiftedcell cannot transform from field aligned grid");
+  }
+  FieldPerp fromFieldAligned(const FieldPerp& UNUSED(f),
+                             const std::string& UNUSED(region) = "RGN_ALL") override {
+    throw BoutException("shiftedcell cannot transform from field aligned grid");
+  }
+
+  bool canToFromFieldAligned() const override { return false; }
+
+  bool requiresTwistShift(bool UNUSED(twist_shift_enabled),
+                          [[maybe_unused]] YDirectionType ytype) override {
+    // No Field3Ds require twist-shift, because they cannot be field-aligned
+    ASSERT1(ytype == YDirectionType::Standard);
+    return false;
+  }
+
+  /// The grid file has each cell's neighbours across the flux surfaces
+  bool hasRadialNeighbours() const { return radial_gather != nullptr; }
+  /// Cell (x, y) has a neighbour at x - 1 of the structured grid it came from
+  bool hasInner(int x, int y) const { return radial_inner(x, y) >= 0; }
+  /// Cell (x, y) has a neighbour at x + 1 of the structured grid it came from
+  bool hasOuter(int x, int y) const { return radial_outer(x, y) >= 0; }
+  /// The values of \p f in each cell's inner and outer radial neighbour, at
+  /// the same z, stored at the cell itself: the cell's own values where it
+  /// has no such neighbour
+  void radialNeighbours(const Field3D& f, Field3D& inner, Field3D& outer) const;
+
+protected:
+  void checkInputGrid() override;
+
+private:
+  /// Reads the radial neighbours, if the grid file has them
+  void readRadialNeighbours();
+
+  /// Length of the z-domain in radians
+  BoutReal zlength;
+
+  /// Global index at z = 0 of each cell's radial neighbours, -1 if none
+  Matrix<int> radial_inner;
+  Matrix<int> radial_outer;
+  /// Fetches the radial neighbours' columns from other processors
+  std::unique_ptr<GlobalField3DAccess> radial_gather;
+  /// Where the fetched data holds each cell's radial neighbours (the values
+  /// of a column follow one another), -1 if none
+  Matrix<int> radial_inner_at;
+  Matrix<int> radial_outer_at;
+
+  /// One direction along the field
+  struct Slice {
+    int y_offset;
+    /// Global index of each cell's neighbour at z = 0, -1 if none
+    Matrix<int> source;
+    /// Where the fetched data holds that neighbour (the values of a column
+    /// follow one another), -1 if none
+    Matrix<int> at;
+    /// Phase factor of each Fourier mode for each cell
+    Tensor<dcomplex> phase;
+  };
+  std::vector<Slice> slices;
+
+  /// Fetches the neighbours' columns from other processors
+  std::unique_ptr<GlobalField3DAccess> gather;
 };
 
 #endif // BOUT_PARALLELTRANSFORM_H

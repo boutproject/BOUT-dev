@@ -183,6 +183,64 @@ something like::
 Special handling is needed for parallel boundary conditions, see
 :ref:`sec-parallel-bc-aligned-transform`.
 
+.. _sec-shifted-cell:
+
+Shifted metric on cells
+-------------------------
+
+For meshes whose cells are not stored in field-line order along Y, for
+example meshes that are unstructured in X and Y but structured in Z,
+the neighbour of each cell along the magnetic field can be given by a
+map in the grid file instead:
+
+.. code-block:: cfg
+
+   [mesh:paralleltransform]
+   type = shiftedcell
+
+For ``forward`` and ``backward``, the grid file contains 2D variables
+``pmap_forward_x`` and ``pmap_forward_y`` (the global X index, counting
+guard cells, and the Y index of the neighbour) and ``pmap_forward_dzeta``,
+the toroidal angle by which the field line advances from the cell to
+the neighbour. Where the field line crosses a branch cut this angle
+includes the twist-shift, so ``ShiftAngle`` is not used. The
+`ShiftedCell` class then calculates the
+parallel slices by shifting the neighbour's values in Z with FFTs, as
+the shifted metric method does for the neighbour at Y+1. On a mesh
+stored in field-line order the two methods give the same slices.
+
+Where a field line ends on a target, ``pmap_forward_x`` is below the
+interior (``-1``) or beyond it (``nx``), as ``forward_xt_prime`` on FCI
+grids. The cell then gets a point half a cell away in the inner or
+outer parallel boundary region, and parallel boundary conditions
+(:ref:`sec-parallel-bc-fci`) set its slice there; until then the slice
+holds the cell's own values. As on FCI meshes, the default Y boundary
+iterator visits only the outer regions, so targets are normally marked
+with ``nx``.
+
+With ``MYG = 2`` the second slices are the neighbours' neighbours, at the
+sum of the two angles. A field line that ends after its first step gets
+its boundary point one and a half cells away, so parallel boundary
+conditions set both of its slices beyond that point.
+
+The neighbours across the flux surfaces can be given too, as 2D
+variables ``xmap_inner_x``, ``xmap_inner_y``, ``xmap_outer_x`` and
+``xmap_outer_y``: the cell at X-1 and at X+1 of the structured grid the
+cells came from, indexed as above, at the same Z; outside the interior
+if there is none. Operators get their values with
+``ShiftedCell::radialNeighbours`` (the cell's own values where there is
+no neighbour), and ``hasInner`` and ``hasOuter`` tell where there is one.
+
+As with the FCI method, fields cannot be transformed to a field-aligned
+grid (with ``MYG = 0`` there are no parallel slices or targets), and
+with 3D metrics the metric at the neighbours is read from the grid file
+(``forward_g_22`` etc., ``forward_g_22_2`` for the second slices; these
+may be 2D), as are the Y faces (``g_22_cell_ylow``, ``By``,
+``By_cell_ylow`` etc.). The area of a Y face is taken from the cell on
+one side, so a cell and its neighbours along the field must have the
+same ``dx``, as on a field-aligned mesh; this is checked when the
+transform is created.
+
 .. _sec-fci:
 
 FCI method
