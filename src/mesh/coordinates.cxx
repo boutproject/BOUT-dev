@@ -922,6 +922,15 @@ void Coordinates::setParallelTransform(Options* options) {
           *localmesh, location, zShift, getUniform(zlength()));
     }
 
+  } else if (ptstr == "shiftedcell") {
+    // Shifted metric with the neighbour along the field from a map, e.g. for
+    // meshes unstructured in x and y with a structured z
+    if (location != CELL_CENTRE) {
+      throw BoutException("ShiftedCell is not available on staggered grids.");
+    }
+    transform = bout::utils::make_unique<ShiftedCell>(*localmesh, getUniform(zlength()),
+                                                      ptoptions);
+
   } else if (ptstr == "fci") {
 
     if (location != CELL_CENTRE) {
@@ -933,9 +942,10 @@ void Coordinates::setParallelTransform(Options* options) {
     transform = bout::utils::make_unique<FCITransform>(*localmesh, dy(), fci_zperiodic,
                                                        ptoptions);
   } else {
-    throw BoutException(_f("Unrecognised paralleltransform option '{}'.\n"
-                           "Valid choices are 'identity', 'shifted', 'fci'"),
-                        ptstr);
+    throw BoutException(
+        _f("Unrecognised paralleltransform option '{}'.\n"
+           "Valid choices are 'identity', 'shifted', 'shiftedcell', 'fci'"),
+        ptstr);
   }
 }
 
@@ -1170,8 +1180,13 @@ void Coordinates::_compute_cell_area_y() const {
           jxz_ylow[i] = By_c[i] / By_l[i] * jxz_centre[i];
           jxz_yhigh[i] = By_c[i] / By_h[i] * jxz_centre[i];
         }
-        ASSERT3(isUniform(dx_, true, "RGN_ALL"));
-        ASSERT2(isUniform(dx_, false, "RGN_ALL"));
+        // The area of a face is taken from the cell on one side, so dx must
+        // be the same on both sides: on FCI meshes through uniform spacing,
+        // while ShiftedCell checks it face by face
+        if (dynamic_cast<const FCITransform*>(transform.get()) != nullptr) {
+          ASSERT3(isUniform(dx_, true, "RGN_ALL"));
+          ASSERT2(isUniform(dx_, false, "RGN_ALL"));
+        }
         ASSERT3(isUniform(dz_, true, "RGN_ALL"));
         ASSERT2(isUniform(dz_, false, "RGN_ALL"));
         _cell_area_ylow.emplace(jxz_ylow * dx_ * dz_);

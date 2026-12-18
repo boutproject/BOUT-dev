@@ -28,6 +28,7 @@
 #include "bout/assert.hxx"
 #include "bout/bout_types.hxx"
 #include "bout/boutcomm.hxx"
+#include "bout/boutexception.hxx"
 #include "bout/field3d.hxx"
 #include "bout/mesh.hxx"
 #include "bout/region.hxx"
@@ -102,6 +103,8 @@ private:
 class GlobalField3DAccessInstance {
 public:
   const BoutReal& operator[](IndG3D ind) const;
+  /// The value at a place that GlobalField3DAccess::position gave
+  const BoutReal& atPosition(int position) const { return data[position]; }
   GlobalField3DAccessInstance(const GlobalField3DAccess* gfa,
                               std::vector<BoutReal>&& data)
       : gfa(gfa), data(std::move(data)) {};
@@ -150,6 +153,26 @@ public:
   }
   std::unique_ptr<GlobalField3DAccessInstance> communicate_asPtr(const Field3D& f) {
     return std::make_unique<GlobalField3DAccessInstance>(this, communicate_data(f));
+  }
+  /// The place of a requested index in the data that communicate() gives
+  /// (GlobalField3DAccessInstance::atPosition), for callers that keep a
+  /// table of places rather than have operator[] search for every value.
+  /// With \p count the first of that many indices that follow \p ind, which
+  /// must all have been requested and follow one another in the data (a
+  /// column in z does). Only after the first communicate()
+  int position(IndG3D ind, int count = 1) const {
+    ASSERT0(is_setup);
+    const auto first = mapping.find(ind.ind);
+    ASSERT0(first != mapping.end());
+    for (int k = 1; k < count; ++k) {
+      const auto it = mapping.find(ind.ind + k);
+      if (it == mapping.end() or it->second != first->second + k) {
+        throw BoutException("GlobalField3DAccess: {:d} indices from {:d} do not follow "
+                            "one another in the fetched data",
+                            count, ind.ind);
+      }
+    }
+    return first->second;
   }
 
 private:
