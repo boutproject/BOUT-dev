@@ -6,6 +6,7 @@
 #include <bout/constants.hxx>
 #include <bout/fft.hxx>
 #include <bout/griddata.hxx>
+#include <bout/options.hxx>
 #include <bout/options_io.hxx>
 #include <bout/output.hxx>
 #include <bout/sys/timer.hxx>
@@ -38,8 +39,10 @@ GridFile::GridFile(std::string gridfilename)
 bool GridFile::hasVar(const std::string& name) const { return data.isSet(name); }
 
 /*!
- * Read a string from file. If the string is not
- * found, then string is set to "" and false is returned.
+ * Read a string from file: a variable or, failing that, an attribute of
+ * the file, which is where grid generators such as hypnotoad write
+ * strings. If the string is not found, then string is set to def and
+ * false is returned.
  *
  * Inputs
  * ------
@@ -63,6 +66,10 @@ bool GridFile::get(Mesh* UNUSED(m), std::string& sval, const std::string& name,
   Timer timer("io");
 
   const bool success = data.isSet(name);
+  if (not success and data.hasAttribute(name)) {
+    sval = data.attributes.at(name).as<std::string>();
+    return true;
+  }
   if (not success) {
     // Override any previously set defaults
     data[name].force(def, Options::getDefaultSource());
