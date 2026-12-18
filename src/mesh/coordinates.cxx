@@ -277,7 +277,9 @@ Coordinates::Coordinates(Mesh* mesh, FieldMetric dx, FieldMetric dy, FieldMetric
                                 std::move(g12), std::move(g13), std::move(g23)),
       covariantMetricTensor(std::move(g_11), std::move(g_22), std::move(g_33),
                             std::move(g_12), std::move(g_13), std::move(g_23)),
-      jacobian_cache(std::make_unique<FieldMetric>(std::move(J))), Bxy_(std::move(Bxy)) {}
+      jacobian_cache(std::make_unique<FieldMetric>(std::move(J))), Bxy_(std::move(Bxy)) {
+  updateOffDiagonalFlags();
+}
 
 Coordinates::Coordinates(Mesh* mesh, Options* options)
     : nz(mesh->LocalNz), localmesh(mesh), localoptions(options), location(CELL_CENTRE),
@@ -356,6 +358,7 @@ Coordinates::Coordinates(Mesh* mesh, Options* options, const CELL_LOC loc,
       readParallelMetricComponents();
     }
   }
+  updateOffDiagonalFlags();
 }
 
 void Coordinates::readFromMesh(Options* options, const std::string& suffix) {
@@ -549,6 +552,7 @@ void Coordinates::readFromMesh(Options* options, const std::string& suffix) {
       IntShiftTorsion_ = readAndFillGuards("IntShiftTorsion", 0.0);
     }
   }
+  updateOffDiagonalFlags();
 }
 
 namespace bout {
@@ -1054,6 +1058,13 @@ void Coordinates::invalidateMetricCaches() {
   invalidateAccessorCache();
 }
 
+void Coordinates::updateOffDiagonalFlags() {
+  // Collective: all ranks call this together
+  is_set_g_12_ = max(abs(g_12()), true) > 0.0;
+  is_set_g_23_ = max(abs(g_23()), true) > 0.0;
+  is_set_g_13_ = max(abs(g_13()), true) > 0.0;
+}
+
 const Coordinates::FieldMetric& Coordinates::calcJ() const {
   BOUT_OMP_SAFE(critical(jacobian_cache))
   {
@@ -1313,6 +1324,7 @@ void Coordinates::setContravariantMetricTensor(
   setJ(recalculateJacobian());
   setBxy(recalculateBxy());
   recalculateAndReset(recalculate_staggered, force_interpolate_from_centre);
+  updateOffDiagonalFlags();
 }
 
 void Coordinates::setCovariantMetricTensor(const CovariantMetricTensor& metric_tensor,
@@ -1325,6 +1337,7 @@ void Coordinates::setCovariantMetricTensor(const CovariantMetricTensor& metric_t
   setJ(recalculateJacobian());
   setBxy(recalculateBxy());
   recalculateAndReset(recalculate_staggered, force_interpolate_from_centre);
+  updateOffDiagonalFlags();
 }
 
 void Coordinates::setMetricTensor(
@@ -1335,6 +1348,7 @@ void Coordinates::setMetricTensor(
   invalidateMetricCaches();
   setJ(recalculateJacobian());
   setBxy(recalculateBxy());
+  updateOffDiagonalFlags();
 }
 void Coordinates::setMetricTensorJB(
     const ContravariantMetricTensor& contravariant_metric_tensor,
@@ -1345,6 +1359,7 @@ void Coordinates::setMetricTensorJB(
   invalidateMetricCaches();
   setJ(J);
   setBxy(Bxy);
+  updateOffDiagonalFlags();
 }
 
 void Coordinates::communicateMetricTensor() {
@@ -1409,4 +1424,5 @@ void Coordinates::normaliseMetric(const MetricNormaliser& norm) {
       (*_g_22_yhigh) /= g22;
     }
   }
+  updateOffDiagonalFlags();
 }
