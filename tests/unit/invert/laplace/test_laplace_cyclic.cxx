@@ -11,6 +11,7 @@
 #include "gtest/gtest.h"
 
 #include "bout/bout_types.hxx"
+#include "bout/constants.hxx"
 #include "bout/derivs.hxx"
 #include "bout/difops.hxx"
 #include "bout/field2d.hxx"
@@ -133,6 +134,52 @@ INSTANTIATE_TEST_SUITE_P(LaplaceCyclicTest, CyclicTest,
 
 TEST_P(CyclicTest, DummyTest) {
   // No test yet
+}
+
+class CyclicFDkzTest : public FakeMeshFixture {
+public:
+  WithQuietOutput info{output_info}, warn{output_warn}, progress{output_progress},
+      all{output};
+  CyclicFDkzTest() {
+    static_cast<FakeMesh*>(bout::globals::mesh)
+        ->setGridDataSource(new GridFromOptions(Options::getRoot()));
+  }
+  ~CyclicFDkzTest() override { Options::cleanup(); }
+};
+
+// fd_kz replaces k^2 and k by the second-order finite-difference symbols
+// (2 sin(k dz / 2) / dz)^2 and sin(k dz) / dz, and changes nothing else
+TEST_F(CyclicFDkzTest, FiniteDifferenceSymbols) {
+  Options& spectral_options = Options::root()["laplace_spectral"];
+  spectral_options["type"] = "cyclic";
+  Options& fd_options = Options::root()["laplace_fd"];
+  fd_options["type"] = "cyclic";
+  fd_options["fd_kz"] = true;
+
+  LaplaceCyclic spectral(&spectral_options);
+  LaplaceCyclic fd(&fd_options);
+
+  Coordinates* coords = mesh->getCoordinates(CELL_CENTER);
+  const int jx = mesh->xstart;
+  const int jy = mesh->ystart;
+  const BoutReal dz = coords->dz()(jx, jy);
+  const BoutReal g33 = coords->g33()(jx, jy);
+
+  for (int jz = 0; jz <= mesh->LocalNz / 2; jz++) {
+    dcomplex a_s, b_s, c_s, a_f, b_f, c_f;
+    spectral.tridagCoefs(jx, jy, jz, a_s, b_s, c_s);
+    fd.tridagCoefs(jx, jy, jz, a_f, b_f, c_f);
+
+    const BoutReal k = jz * TWOPI / coords->zlength(jx, jy);
+    const BoutReal k2_fd = SQ(2.0 * std::sin(0.5 * k * dz) / dz);
+
+    EXPECT_DOUBLE_EQ(a_s.real(), a_f.real());
+    EXPECT_DOUBLE_EQ(c_s.real(), c_f.real());
+    EXPECT_NEAR(b_s.real() - b_f.real(), (k2_fd - SQ(k)) * g33, 1e-10 * (1.0 + SQ(k)));
+    if (jz == 0) {
+      EXPECT_DOUBLE_EQ(b_s.real(), b_f.real());
+    }
+  }
 }
 
 #endif // BOUT_USE_METRIC_3D

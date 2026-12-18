@@ -321,6 +321,7 @@ protected:
   bool low_mem;            ///< If true, reduce the amount of memory used
   bool all_terms;          ///< applies to Delp2 operator and laplacian inversion
   bool nonuniform;         ///< Non-uniform mesh correction
+  bool fd_kz{false};       ///< z derivatives by the 2nd-order FD symbol, not spectral k
   bool include_yguards;    ///< solve in y-guard cells, default true.
   int extra_yguards_lower; ///< exclude some number of points at the lower boundary, useful for staggered grids or when boundary conditions make inversion redundant
   int extra_yguards_upper; ///< exclude some number of points at the upper boundary, useful for staggered grids or when boundary conditions make inversion redundant

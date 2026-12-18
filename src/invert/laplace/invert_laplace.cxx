@@ -101,6 +101,11 @@ Laplacian::Laplacian(Options* options, const CELL_LOC loc, Mesh* mesh_in,
                 .doc("If true, reduce the amount of memory used")
                 .withDefault(false);
 
+  fd_kz = (*options)["fd_kz"]
+              .doc("Use the second-order finite-difference symbols of d/dz and d2/dz2 "
+                   "(sin(k dz)/dz, (2 sin(k dz/2)/dz)^2) instead of the spectral k, k^2, "
+                   "to match an operator discretised by finite differences in z")
+              .withDefault(false);
   nonuniform = (*options)["nonuniform"]
                    .doc("Use non-uniform grid corrections? Default is the mesh setting.")
                    .withDefault(coords->non_uniform());
@@ -368,9 +373,15 @@ void Laplacian::tridagCoefs(int jx, int jy, BoutReal kwave, dcomplex& a, dcomple
   coef3 /= 2. * localcoords->dx(jx, jy);
   coef4 /= 2. * localcoords->dx(jx, jy);
 
-  a = dcomplex(coef1 - coef4, -kwave * coef3);
-  b = dcomplex(-2.0 * coef1 - SQ(kwave) * coef2, kwave * coef5);
-  c = dcomplex(coef1 + coef4, kwave * coef3);
+  BoutReal k1 = kwave, k2 = SQ(kwave);
+  if (fd_kz) {
+    const BoutReal dz = localcoords->dz(jx, jy);
+    k1 = std::sin(kwave * dz) / dz;
+    k2 = SQ(2.0 * std::sin(0.5 * kwave * dz) / dz);
+  }
+  a = dcomplex(coef1 - coef4, -k1 * coef3);
+  b = dcomplex(-2.0 * coef1 - k2 * coef2, k1 * coef5);
+  c = dcomplex(coef1 + coef4, k1 * coef3);
 }
 #endif
 
