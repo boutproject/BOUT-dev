@@ -493,4 +493,41 @@ TEST_F(ShiftedMetricCudaTest, ZeroShiftPreservesThirdMode) {
     EXPECT_NEAR(input.ydown()(i.x(), i.y() - 1, i.z()), expected, FFTTolerance);
   }
 }
+
+// Each 64-point FFT spans two warps. Nine rows leave one active FFT in the
+// last block of four, so both neighbor directions exercise a partial block.
+using ShiftedMetricCudaPartialBlockTest = FakeMeshFixture_tmpl<3, 5, 64>;
+
+TEST_F(ShiftedMetricCudaPartialBlockTest, FractionalShiftsSampleNeighborPlanes) {
+  // With zlength = nz, offsets are in cells. The quadratic makes the two
+  // neighbor shifts differ in magnitude as well as sign.
+  Field2D zshift{mesh};
+  zshift.allocate();
+  for (const auto& i : mesh->getRegion2D("RGN_ALL")) {
+    zshift[i] = (i.x() + 1) * i.y() * i.y() / 16.0;
+  }
+  ShiftedMetric transform{*mesh, CELL_CENTRE, zshift, nz};
+
+  const auto wave = [](int y, BoutReal z) {
+    const auto angle = 3 * TWOPI * z / nz;
+    return (1 + y) * std::cos(angle) + (1 - 0.25 * y) * std::sin(angle);
+  };
+  Field3D input{mesh};
+  input.allocate();
+  for (const auto& i : mesh->getRegion3D("RGN_ALL")) {
+    input[i] = wave(i.y(), i.z());
+  }
+
+  transform.calcParallelSlices(input);
+
+  for (const auto& i : mesh->getRegion3D("RGN_NOY")) {
+    const int x = i.x();
+    const int y = i.y();
+    // Evaluate the wave directly at the two displaced coordinates.
+    const auto up = i.z() + (x + 1) * (2 * y + 1) / 16.0;
+    const auto down = i.z() - (x + 1) * (2 * y - 1) / 16.0;
+    EXPECT_NEAR(input.yup()(x, y + 1, i.z()), wave(y + 1, up), FFTTolerance);
+    EXPECT_NEAR(input.ydown()(x, y - 1, i.z()), wave(y - 1, down), FFTTolerance);
+  }
+}
 #endif // BOUT_HAS_CUDA
