@@ -12,9 +12,12 @@
 #include "bout/output.hxx"
 #include "bout/paralleltransform.hxx"
 
+#if BOUT_HAS_CUDA
+#include "fake_mesh_fixture.hxx"
+#endif
+
 #if BOUT_HAS_FFTW
 #include "fake_mesh.hxx"
-#include "fake_mesh_fixture.hxx"
 
 // The unit tests use the global mesh
 using namespace bout::globals;
@@ -465,7 +468,11 @@ TYPED_TEST(ShiftedMetricTest, CalcParallelSlices) {
       IsFieldEqual(this->input.ynext(-2), expected_down_2, "RGN_YDOWN2", FFTTolerance));
 }
 
+#endif // BOUT_HAS_FFTW
+
 #if BOUT_HAS_CUDA
+using bout::globals::mesh;
+
 // The five-point fixture above uses the fallback. Use a full block of 16 CUDA FFTs.
 using ShiftedMetricCudaTest = FakeMeshFixture_tmpl<4, 6, 16>;
 
@@ -486,5 +493,4 @@ TEST_F(ShiftedMetricCudaTest, ZeroShiftPreservesThirdMode) {
     EXPECT_NEAR(input.ydown()(i.x(), i.y() - 1, i.z()), expected, FFTTolerance);
   }
 }
-#endif
-#endif
+#endif // BOUT_HAS_CUDA
