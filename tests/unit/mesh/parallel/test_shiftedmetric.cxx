@@ -1,10 +1,12 @@
 #include "bout/build_defines.hxx"
 
 #include "gtest/gtest.h"
+#include <cmath>
 #include <type_traits>
 
 #include "../../src/mesh/parallel/shiftedmetricinterp.hxx"
 #include "test_extras.hxx"
+#include "bout/constants.hxx"
 #include "bout/fft.hxx"
 #include "bout/options_io.hxx"
 #include "bout/output.hxx"
@@ -12,6 +14,7 @@
 
 #if BOUT_HAS_FFTW
 #include "fake_mesh.hxx"
+#include "fake_mesh_fixture.hxx"
 
 // The unit tests use the global mesh
 using namespace bout::globals;
@@ -461,4 +464,27 @@ TYPED_TEST(ShiftedMetricTest, CalcParallelSlices) {
   EXPECT_TRUE(
       IsFieldEqual(this->input.ynext(-2), expected_down_2, "RGN_YDOWN2", FFTTolerance));
 }
+
+#if BOUT_HAS_CUDA
+// The five-point fixture above uses the fallback. Use a full block of 16 CUDA FFTs.
+using ShiftedMetricCudaTest = FakeMeshFixture_tmpl<4, 6, 16>;
+
+TEST_F(ShiftedMetricCudaTest, ZeroShiftPreservesThirdMode) {
+  ShiftedMetric transform{*mesh, CELL_CENTRE, Field2D{0.0}, nz};
+  Field3D input{mesh};
+  input.allocate();
+  for (const auto& i : mesh->getRegion3D("RGN_ALL")) {
+    // Mode 3 has a conjugate at 13, which must swap with 11 during bit reversal.
+    input[i] = std::cos(3 * TWOPI * i.z() / nz);
+  }
+
+  transform.calcParallelSlices(input);
+
+  for (const auto& i : mesh->getRegion3D("RGN_NOY")) {
+    const auto expected = std::cos(3 * TWOPI * i.z() / nz);
+    EXPECT_NEAR(input.yup()(i.x(), i.y() + 1, i.z()), expected, FFTTolerance);
+    EXPECT_NEAR(input.ydown()(i.x(), i.y() - 1, i.z()), expected, FFTTolerance);
+  }
+}
+#endif
 #endif
