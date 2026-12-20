@@ -1,10 +1,17 @@
 #include "bout/build_defines.hxx"
 
 #include "gtest/gtest.h"
+#include <array>
+#include <cmath>
+#include <complex>
 #include <type_traits>
 
 #include "../../src/mesh/parallel/shiftedmetricinterp.hxx"
+#if BOUT_HAS_CUDA
+#include "fake_mesh_fixture.hxx"
+#endif
 #include "test_extras.hxx"
+#include "bout/constants.hxx"
 #include "bout/fft.hxx"
 #include "bout/options_io.hxx"
 #include "bout/output.hxx"
@@ -461,4 +468,128 @@ TYPED_TEST(ShiftedMetricTest, CalcParallelSlices) {
   EXPECT_TRUE(
       IsFieldEqual(this->input.ynext(-2), expected_down_2, "RGN_YDOWN2", FFTTolerance));
 }
+
+#endif // BOUT_HAS_FFTW
+
+#if BOUT_HAS_CUDA
+using bout::globals::mesh;
+
+// Keep three X rows in every CUDA fixture so the FFT tests can run independently
+// of mesh changes. With 16 interior Y points this case fills three blocks.
+using ShiftedMetricCudaTest = FakeMeshFixture_tmpl<3, 18, 16>;
+
+TEST_F(ShiftedMetricCudaTest, ZeroShiftPreservesThirdMode) {
+  ShiftedMetric transform{*mesh, CELL_CENTRE, Field2D{0.0}, nz};
+  Field3D input{mesh};
+  input.allocate();
+  for (const auto& i : mesh->getRegion3D("RGN_ALL")) {
+    // Mode 3 has a conjugate at 13, which must swap with 11 during bit reversal.
+    input[i] = std::cos(3 * TWOPI * i.z() / nz);
+  }
+
+  transform.calcParallelSlices(input);
+
+  for (const auto& i : mesh->getRegion3D("RGN_NOY")) {
+    const auto expected = std::cos(3 * TWOPI * i.z() / nz);
+    EXPECT_NEAR(input.yup()(i.x(), i.y() + 1, i.z()), expected, FFTTolerance);
+    EXPECT_NEAR(input.ydown()(i.x(), i.y() - 1, i.z()), expected, FFTTolerance);
+  }
+}
+
+// Each 64-point FFT spans two warps. Nine rows leave one active FFT in the
+// last block of four, so both neighbor directions exercise a partial block.
+using ShiftedMetricCudaPartialBlockTest = FakeMeshFixture_tmpl<3, 5, 64>;
+
+TEST_F(ShiftedMetricCudaPartialBlockTest, FractionalShiftsSampleNeighborPlanes) {
+  // With zlength = nz, offsets are in cells. The quadratic makes the two
+  // neighbor shifts differ in magnitude as well as sign.
+  Field2D zshift{mesh};
+  zshift.allocate();
+  for (const auto& i : mesh->getRegion2D("RGN_ALL")) {
+    zshift[i] = (i.x() + 1) * i.y() * i.y() / 16.0;
+  }
+  ShiftedMetric transform{*mesh, CELL_CENTRE, zshift, nz};
+
+  const auto wave = [](int y, BoutReal z) {
+    const auto angle = 3 * TWOPI * z / nz;
+    return (1 + y) * std::cos(angle) + (1 - 0.25 * y) * std::sin(angle);
+  };
+  Field3D input{mesh};
+  input.allocate();
+  for (const auto& i : mesh->getRegion3D("RGN_ALL")) {
+    input[i] = wave(i.y(), i.z());
+  }
+
+  transform.calcParallelSlices(input);
+
+  for (const auto& i : mesh->getRegion3D("RGN_NOY")) {
+    const int x = i.x();
+    const int y = i.y();
+    // Evaluate the wave directly at the two displaced coordinates.
+    const auto up = i.z() + (x + 1) * (2 * y + 1) / 16.0;
+    const auto down = i.z() - (x + 1) * (2 * y - 1) / 16.0;
+    EXPECT_NEAR(input.yup()(x, y + 1, i.z()), wave(y + 1, up), FFTTolerance);
+    EXPECT_NEAR(input.ydown()(x, y - 1, i.z()), wave(y - 1, down), FFTTolerance);
+  }
+}
+
+// Exercise every cooperative FFT size with two guard layers in both directions.
+template <int N>
+using SliceMesh = FakeMeshFixture_tmpl<3, 7, N, false, 2>;
+using CudaFftMeshes = ::testing::Types<SliceMesh<16>, SliceMesh<32>, SliceMesh<64>,
+                                       SliceMesh<128>, SliceMesh<256>, SliceMesh<512>>;
+template <typename Fixture>
+class ShiftedMetricCudaSpectrumTest : public Fixture {};
+TYPED_TEST_SUITE(ShiftedMetricCudaSpectrumTest, CudaFftMeshes);
+
+TYPED_TEST(ShiftedMetricCudaSpectrumTest, MixedModesMatchShiftedWave) {
+  constexpr int nz = TypeParam::nz;
+  Field2D zshift{mesh};
+  zshift.allocate();
+  for (const auto& i : mesh->getRegion2D("RGN_ALL")) {
+    zshift[i] = (i.x() + 1) * i.y() * i.y() / 16.0;
+  }
+  // Include the Nyquist cosine. A real inverse FFT retains its real projection.
+  const auto wave = [](int x, int y, BoutReal z) {
+    const auto angle = TWOPI * z / nz;
+    return 1.0 + (y + 1) * std::cos(3 * angle) + (x + 1) * std::sin(5 * angle)
+           + 0.25 * std::cos(PI * z);
+  };
+  Field3D input{mesh};
+  input.allocate();
+  for (const auto& i : mesh->getRegion3D("RGN_ALL")) {
+    input[i] = wave(i.x(), i.y(), i.z());
+  }
+
+  ShiftedMetric transform{*mesh, CELL_CENTRE, zshift, nz};
+  transform.calcParallelSlices(input);
+
+  for (const auto& i : mesh->getRegion2D("RGN_NOY")) {
+    for (int offset : {-2, -1, 1, 2}) {
+      const auto neighbor = i.yp(offset);
+      const auto shift = zshift[neighbor] - zshift[i];
+      SCOPED_TRACE(::testing::Message()
+                   << "x=" << i.x() << " y=" << i.y() << " offset=" << offset);
+#if BOUT_HAS_FFTW
+      // Cross-check the entire row with the host transforms used by shiftZ.
+      std::array<dcomplex, nz / 2 + 1> spectrum;
+      std::array<BoutReal, nz> expected;
+      bout::fft::rfft(&input(neighbor, 0), nz, spectrum.data());
+      for (int k = 1; k <= nz / 2; ++k) {
+        spectrum[k] *= std::polar(1.0, k * TWOPI * shift / nz);
+      }
+      bout::fft::irfft(spectrum.data(), nz, expected.data());
 #endif
+      const auto& slice = input.ynext(offset);
+      for (int z = 0; z < nz; ++z) {
+        const auto actual = slice(neighbor, z);
+        ASSERT_NEAR(actual, wave(neighbor.x(), neighbor.y(), z + shift), FFTTolerance)
+            << "z=" << z;
+#if BOUT_HAS_FFTW
+        ASSERT_NEAR(actual, expected[z], FFTTolerance) << "z=" << z;
+#endif
+      }
+    }
+  }
+}
+#endif // BOUT_HAS_CUDA

@@ -362,11 +362,11 @@ __global__ void fft_block_cooperative(const BoutReal** __restrict__ in,
   }
   __syncthreads();
 
-  // Bit-reverse with standard swap to avoid temp array
-  // This is tricky but saves memory
-  for (int i = tid; i < NZ / 2; i += threads_per_fft) {
+  // Both indices of a bit-reversal pair can lie in the upper half (11 and 13 for NZ=16).
+  // Visit all indices and let the smaller index perform each swap.
+  for (int i = tid; i < NZ; i += threads_per_fft) {
     const unsigned int rev_i = bit_reverse(i, LOG2_NZ);
-    if (i < rev_i) { // Only swap once per pair
+    if (i < rev_i) {
       double2 temp = shared_fft[fft_id_in_block][i];
       shared_fft[fft_id_in_block][i] = shared_fft[fft_id_in_block][rev_i];
       shared_fft[fft_id_in_block][rev_i] = temp;
