@@ -521,7 +521,10 @@ void ShiftedMetric::calcParallelSlices(Field3D& f) {
   }
 
   auto& region = mesh.getRegion2D("RGN_NOY");
-  const auto nblocks = region.getBlocks().size();
+  static size_t nblocks = region.getBlocks().size();
+  if (nblocks != region.getBlocks().size()) {
+    throw BoutException("Number of blocks changed in ShiftedMetric::calcParallelSlices");
+  }
 
   static struct StreamRAII {
     cudaStream_t stream = 0;

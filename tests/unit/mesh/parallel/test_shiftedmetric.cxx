@@ -7,16 +7,15 @@
 #include <type_traits>
 
 #include "../../src/mesh/parallel/shiftedmetricinterp.hxx"
+#if BOUT_HAS_CUDA
+#include "fake_mesh_fixture.hxx"
+#endif
 #include "test_extras.hxx"
 #include "bout/constants.hxx"
 #include "bout/fft.hxx"
 #include "bout/options_io.hxx"
 #include "bout/output.hxx"
 #include "bout/paralleltransform.hxx"
-
-#if BOUT_HAS_CUDA
-#include "fake_mesh_fixture.hxx"
-#endif
 
 #if BOUT_HAS_FFTW
 #include "fake_mesh.hxx"
@@ -475,8 +474,9 @@ TYPED_TEST(ShiftedMetricTest, CalcParallelSlices) {
 #if BOUT_HAS_CUDA
 using bout::globals::mesh;
 
-// The five-point fixture above uses the fallback. Use a full block of 16 CUDA FFTs.
-using ShiftedMetricCudaTest = FakeMeshFixture_tmpl<4, 6, 16>;
+// Keep three X rows in every CUDA fixture so the FFT tests can run independently
+// of mesh changes. With 16 interior Y points this case fills three blocks.
+using ShiftedMetricCudaTest = FakeMeshFixture_tmpl<3, 18, 16>;
 
 TEST_F(ShiftedMetricCudaTest, ZeroShiftPreservesThirdMode) {
   ShiftedMetric transform{*mesh, CELL_CENTRE, Field2D{0.0}, nz};
