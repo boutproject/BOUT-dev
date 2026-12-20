@@ -77,6 +77,7 @@ void PetscPreconditioner::reset() {
 
 PetscErrorCode PetscPreconditioner::saveMatrix(Mat matrix, const std::string& filename,
                                                bout::PetscMatrixExportFormat format) {
+  PetscFunctionBegin;
   if (matrix == nullptr) {
     throw BoutException("Cannot save Jacobian matrix: matrix has not been created yet");
   }
@@ -99,6 +100,7 @@ PetscErrorCode PetscPreconditioner::createJacobianPattern(Field3D& index,
                                                           Options& options,
                                                           PetscInt nlocal, int n2d,
                                                           int n3d, MPI_Comm comm) {
+  PetscFunctionBegin;
   reset();
 
   // Use global mesh for now
