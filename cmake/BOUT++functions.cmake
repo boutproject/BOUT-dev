@@ -170,8 +170,12 @@ endfunction()
 #
 # - SOURCES: list of source files
 #
-# - USE_RUNTEST: if given, the test uses `./runtest` as the test
-#   command, otherwise it uses the executable
+# - USE_RUNTEST: if given, the test uses a Python script as the test
+#   command (`PYTHON_TEST_FILE` if given, otherwise `./runtest`),
+#   otherwise it uses the executable
+#
+# - PYTHON_TEST_FILE: pytest file to run the test with. This is set
+#   automatically by `bout_add_integrated_test` and `bout_add_mms_test`
 #
 # - USE_DATA_BOUT_INP: if given, copy `data/BOUT.inp`
 #
@@ -278,7 +282,7 @@ function(bout_add_integrated_or_mms_test BUILD_CHECK_TARGET TESTNAME)
   # Set the actual test command
   if(BOUT_TEST_OPTIONS_USE_RUNTEST)
     if(BOUT_TEST_OPTIONS_PYTHON_TEST_FILE)
-      # It's an integrated test with a specific python file
+      # It's a test with a specific python file, run via pytest
       add_test(NAME ${TESTNAME}
                COMMAND pytest ${BOUT_TEST_OPTIONS_PYTHON_TEST_FILE}
                        ${BOUT_TEST_OPTIONS_TESTARGS}
@@ -338,8 +342,31 @@ function(bout_add_integrated_test TESTNAME)
   endif()
 endfunction()
 # Add a new MMS test. See `bout_add_integrated_or_mms_test` for arguments
+#
+# If the test directory has a pytest file named after the test (e.g.
+# `MMS-foo-bar` -> `test_foo_bar.py`), the test is run with pytest,
+# otherwise it falls back to running `./runtest`
 function(bout_add_mms_test TESTNAME)
-  bout_add_integrated_or_mms_test(build-check-mms-tests ${TESTNAME} ${ARGV})
+  # Construct the Python test filename
+  string(REGEX REPLACE "^(MMS-)?(.+)$" "test_\\2.py" TEST_FILENAME
+                       "${TESTNAME}"
+  )
+  string(REPLACE "-" "_" TEST_FILENAME "${TEST_FILENAME}")
+
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${TEST_FILENAME}")
+    bout_add_integrated_or_mms_test(
+      build-check-mms-tests ${TESTNAME} PYTHON_TEST_FILE ${TEST_FILENAME}
+      ${ARGN}
+    )
+
+    # Only copy the file if the test wasn't skipped due to missing requirements
+    if(TARGET ${TESTNAME})
+      bout_copy_file(${TEST_FILENAME})
+    endif()
+  else()
+    # Not converted to pytest yet, so this will use `runtest`
+    bout_add_integrated_or_mms_test(build-check-mms-tests ${TESTNAME} ${ARGN})
+  endif()
 endfunction()
 
 # Add an alias for an imported target
