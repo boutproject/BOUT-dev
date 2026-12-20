@@ -295,7 +295,16 @@ struct StreamsRAII {
   using Stream = cudaStream_t;
   static auto create(Stream* stream) { return cudaStreamCreate(stream); }
   static auto destroy(Stream stream) { return cudaStreamDestroy(stream); }
-  static auto synchronize(Stream stream) { return cudaStreamSynchronize(stream); }
+  [[nodiscard]] static auto synchronize(Stream stream) {
+    return cudaStreamSynchronize(stream);
+  }
+  /// Keep the CUDA diagnostic and the expression operation together.
+  static void check(cudaError_t error, const char* operation, const char* stage) {
+    if (error != cudaSuccess) {
+      throw BoutException("CUDA error {} {}: {}", stage, operation,
+                          cudaGetErrorString(error));
+    }
+  }
   static constexpr auto success = cudaSuccess;
 #endif
   std::vector<Stream> streams;
@@ -304,8 +313,15 @@ struct StreamsRAII {
     Stream stream = 0;
 
     if (streams.empty()) {
-      if (create(&stream) != success) {
+      if (const auto error = create(&stream); error != success) {
+#if BOUT_HAS_CUDA
+        // The next operation should not report this same creation error again.
+        static_cast<void>(cudaGetLastError());
+        throw BoutException("Failed to create CUDA stream: {}",
+                            cudaGetErrorString(error));
+#else
         throw BoutException("Failed to create GPU stream");
+#endif
       }
     } else {
       stream = streams.back();
@@ -316,6 +332,34 @@ struct StreamsRAII {
   }
 
   void put(Stream stream) { streams.push_back(stream); }
+
+  /// Only return a stream to the pool after its kernel completes successfully.
+  template <typename Launch>
+  void run(const char* operation, Launch launch) {
+#if BOUT_HAS_CUDA
+    // Do not attribute an outstanding error to the kernel we are about to launch.
+    check(cudaGetLastError(), operation, "before");
+#endif
+    auto stream = get();
+    try {
+      launch(stream);
+#if BOUT_HAS_HIP
+      synchronize(stream);
+#else
+      const auto launch_error = cudaGetLastError();
+      // A prior asynchronous error can surface at launch. Wait before releasing
+      // the caller's buffers even if the launch reported an error.
+      const auto wait_error = synchronize(stream);
+      check(launch_error, operation, "launching");
+      check(wait_error, operation, "synchronizing");
+#endif
+      put(stream);
+    } catch (...) {
+      // Destruction can itself report a device error. Preserve the first one.
+      static_cast<void>(destroy(stream));
+      throw;
+    }
+  }
 
   ~StreamsRAII() {
     for (auto& stream : streams) {
@@ -339,14 +383,17 @@ auto reduceExpr(const ExprView& expr_view) -> typename Reducer::State {
   ASSERT1(expr_view.size() > 0);
 
 #if (BOUT_HAS_CUDA && defined(__CUDACC__)) || (BOUT_HAS_HIP && defined(__HIPCC__))
-  auto stream = streams.get();
-  int blocks = (expr_view.size() + THREADS - 1) / THREADS;
+  if (expr_view.size() == 0) {
+    // Match the CPU loop in builds without the non-empty assertion.
+    return Reducer::identity();
+  }
+  int blocks = 1 + (expr_view.size() - 1) / THREADS;
   blocks = blocks < 1024 ? blocks : 1024;
   Array<State> partials(blocks);
 
-  reducerExpr<Reducer><<<blocks, THREADS, 0, stream>>>(&partials[0], expr_view);
-  streams.synchronize(stream);
-  streams.put(stream);
+  streams.run("reduceExpr", [&](auto stream) {
+    reducerExpr<Reducer><<<blocks, THREADS, 0, stream>>>(&partials[0], expr_view);
+  });
 
   State result = Reducer::identity();
   for (int i = 0; i < blocks; ++i) {
@@ -523,18 +570,20 @@ struct BinaryExpr {
     std::optional<size_t> getRegionID() const { return regionID; }
   };
 
-  operator View() { return View{lhs, rhs, &indices[0], indices.size(), f, regionID}; }
+  operator View() { return View{lhs, rhs, indices.begin(), indices.size(), f, regionID}; }
   operator View() const {
-    return View{lhs, rhs, &indices[0], indices.size(), f, regionID};
+    return View{lhs, rhs, indices.begin(), indices.size(), f, regionID};
   }
 
   void evaluate(BoutReal* data) const {
 #if (BOUT_HAS_CUDA && defined(__CUDACC__)) || (BOUT_HAS_HIP && defined(__HIPCC__))
-    auto stream = streams.get();
-    int blocks = (size() + THREADS - 1) / THREADS;
-    evaluatorExpr<<<blocks, THREADS, 0, stream>>>(&data[0], static_cast<View>(*this));
-    streams.synchronize(stream);
-    streams.put(stream);
+    if (size() == 0) {
+      return;
+    }
+    const int blocks = 1 + (size() - 1) / THREADS;
+    streams.run("BinaryExpr::evaluate", [&](auto stream) {
+      evaluatorExpr<<<blocks, THREADS, 0, stream>>>(data, static_cast<View>(*this));
+    });
 #else
     if constexpr (std::is_same_v<ResT, Field3D>) {
       // Optimize common case of Field3D on CPUs.

@@ -162,3 +162,25 @@ if(BOUT_HAS_CUDA)
   set_source_files_properties(${serial_tests_source} PROPERTIES LANGUAGE CUDA)
   set_target_properties(serial_tests PROPERTIES CUDA_STANDARD 20)
 endif()
+
+if(BOUT_HAS_CUDA AND BOUT_HAS_UMPIRE)
+  # A device fault invalidates the CUDA context. Run each case in a fresh process.
+  add_executable(test_fieldops_cuda field/test_fieldops_cuda.cu)
+  set_target_properties(test_fieldops_cuda PROPERTIES CUDA_STANDARD 20)
+  target_link_libraries(test_fieldops_cuda PRIVATE bout++::bout++)
+  add_dependencies(build-check-unit-tests test_fieldops_cuda)
+  foreach(
+    mode
+    valid
+    empty
+    launch
+    pending
+    pending_reduce
+    evaluate
+    reduce
+  )
+    add_test(NAME serial_tests_fieldops_cuda_${mode} COMMAND test_fieldops_cuda
+                                                             ${mode}
+    )
+  endforeach()
+endif()
