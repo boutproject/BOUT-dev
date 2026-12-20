@@ -166,6 +166,17 @@ Lazy field expressions are the high-level path to reducing temporary
 work. They are a good default when ordinary field algebra expresses the
 operation clearly.
 
+CUDA expression evaluation skips empty regions. For nonempty work,
+BOUT++ checks the kernel launch and waits for its stream before using
+the result. A CUDA error raises a ``BoutException`` that identifies the
+operation and the CUDA diagnostic. Discard the affected output. An
+illegal device memory access requires restarting the process.
+
+Low-level CUDA code that calls ``StreamsRAII::synchronize`` directly
+should check its return value against ``cudaSuccess`` before reusing
+the stream. Ignoring this result now produces a ``[[nodiscard]]``
+warning and can fail builds that treat warnings as errors.
+
 For more control, especially when you want to fuse derivative operators
 into a single explicit loop, see :ref:`sec-gpusupport`.
 
