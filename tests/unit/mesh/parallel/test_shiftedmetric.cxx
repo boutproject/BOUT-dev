@@ -10,9 +10,45 @@
 #include "bout/output.hxx"
 #include "bout/paralleltransform.hxx"
 
-#if BOUT_HAS_FFTW
+#if BOUT_HAS_CUDA || BOUT_HAS_FFTW
 #include "fake_mesh.hxx"
+#endif
 
+#if BOUT_HAS_CUDA
+TEST(ShiftedMetricCudaMeshTest, BlockCountFollowsCurrentMesh) {
+  MpiWrapper mpi;
+  FakeMesh small{3, 5, 16, mpi};
+  FakeMesh large{4, 5, 16, mpi};
+  for (auto* grid : {&small, &large}) {
+    grid->setCoordinates(nullptr);
+    grid->createDefaultRegions();
+  }
+  ASSERT_NE(small.getRegion2D("RGN_NOY").getBlocks().size(),
+            large.getRegion2D("RGN_NOY").getBlocks().size());
+
+  // Distinguish rows and calls while keeping each row constant in Z (DC only).
+  int pass = 0;
+  for (auto* grid : {&small, &large, &small}) {
+    ShiftedMetric transform{*grid, CELL_CENTRE, Field2D{0.0, grid}, 16};
+    const auto value = [pass](int x, int y) { return 100 * pass + 10 * x + y + 1.0; };
+    ++pass;
+    Field3D input{grid};
+    input.allocate();
+    for (const auto& i : grid->getRegion3D("RGN_ALL")) {
+      input[i] = value(i.x(), i.y());
+    }
+    transform.calcParallelSlices(input);
+    for (const auto& i : grid->getRegion3D("RGN_NOY")) {
+      EXPECT_NEAR(input.yup()(i.x(), i.y() + 1, i.z()), value(i.x(), i.y() + 1),
+                  FFTTolerance);
+      EXPECT_NEAR(input.ydown()(i.x(), i.y() - 1, i.z()), value(i.x(), i.y() - 1),
+                  FFTTolerance);
+    }
+  }
+}
+#endif
+
+#if BOUT_HAS_FFTW
 // The unit tests use the global mesh
 using namespace bout::globals;
 
