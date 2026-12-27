@@ -187,6 +187,25 @@ public:
     solver.save_vars(N_VGetArrayPointer(u));
   }
 
+  /// Release ``u`` after ``copy_state_from_vector``, when the RHS function,
+  /// preconditioner or Jacobian has been run.
+  ///
+  /// This must not copy the fields to ``u``. The RHS function of a model may change its
+  /// fields, for example to set a floor, but ``u`` belongs to SUNDIALS, which uses it
+  /// after the call as the vector that the result was calculated for.
+  ///
+  /// The ManyVector backend swaps the data of ``u`` with the fields, and here swaps it
+  /// back. With this backend changes of the fields still end up in ``u``.
+  void release_state_vector(N_Vector u) const {
+    ensure_manyvector_available();
+
+    if (use_manyvector()) {
+#if BOUT_HAS_SUNDIALS_MANYVECTOR
+      swap_state(u);
+#endif
+    }
+  }
+
   /// Copy time-derivative values from ``du`` into the solver derivative fields.
   void copy_deriv_from_vector(N_Vector du) const {
     ensure_manyvector_available();

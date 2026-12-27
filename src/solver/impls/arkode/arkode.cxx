@@ -636,7 +636,7 @@ void ArkodeSolver::rhs_e(BoutReal t, N_Vector u, N_Vector du) {
   run_convective(t);
 
   // Save derivatives to dudata
-  backend.copy_state_to_vector(u);
+  backend.release_state_vector(u);
   backend.copy_deriv_to_vector(du);
 }
 
@@ -653,7 +653,7 @@ void ArkodeSolver::rhs_i(BoutReal t, N_Vector u, N_Vector du) {
   ARKodeGetLastStep(arkode_mem, &hcur);
   // Call Implicit RHS function
   run_diffusive(t);
-  backend.copy_state_to_vector(u);
+  backend.release_state_vector(u);
   backend.copy_deriv_to_vector(du);
 }
 
@@ -669,7 +669,7 @@ void ArkodeSolver::rhs(BoutReal t, N_Vector u, N_Vector du) {
   ARKodeGetLastStep(arkode_mem, &hcur);
   // Call Implicit RHS function
   run_rhs(t);
-  backend.copy_state_to_vector(u);
+  backend.release_state_vector(u);
   backend.copy_deriv_to_vector(du);
 }
 
@@ -697,7 +697,7 @@ void ArkodeSolver::pre(BoutReal t, BoutReal gamma, BoutReal delta, N_Vector u,
   runPreconditioner(t, gamma, delta);
 
   // Save the solution from F_vars
-  backend.copy_state_to_vector(u);
+  backend.release_state_vector(u);
   backend.copy_deriv_to_vector(zvec);
 
   pre_Wtime += bout::globals::mpi->MPI_Wtime() - tstart;
@@ -724,7 +724,7 @@ void ArkodeSolver::jac(BoutReal t, N_Vector y, N_Vector v, N_Vector Jv) {
   runJacobian(t);
 
   // Save Jv from vars
-  backend.copy_state_to_vector(y);
+  backend.release_state_vector(y);
   backend.copy_deriv_to_vector(Jv);
 }
 
