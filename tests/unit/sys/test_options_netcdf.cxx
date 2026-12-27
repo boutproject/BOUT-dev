@@ -15,6 +15,7 @@
 
 using bout::OptionsIO;
 
+#include <netcdf>
 #include <string>
 
 #include "fake_mesh_fixture.hxx"
@@ -321,6 +322,22 @@ TEST_F(OptionsNetCDFTest, WriteMultipleTimeDimensions) {
   }
 
   EXPECT_NO_THROW(OptionsIO::create(filename)->verifyTimesteps());
+}
+
+TEST_F(OptionsNetCDFTest, ReadFileAttributes) {
+  {
+    // Grid generators such as hypnotoad write strings as attributes of the file
+    const netCDF::NcFile file(filename, netCDF::NcFile::replace);
+    file.putAtt("parallel_transform", "shiftedmetric");
+    file.putAtt("answer", netCDF::ncInt, 42);
+    file.putAtt("pi", netCDF::ncDouble, 3.14);
+  }
+
+  // Read file
+  Options data = OptionsIO::create(filename)->read();
+  EXPECT_EQ(data.attributes["parallel_transform"].as<std::string>(), "shiftedmetric");
+  EXPECT_EQ(data.attributes["answer"].as<int>(), 42);
+  EXPECT_DOUBLE_EQ(data.attributes["pi"].as<BoutReal>(), 3.14);
 }
 
 #endif // BOUT_HAS_NETCDF

@@ -82,6 +82,9 @@ public:
    * Ensure that PETSc has been initialised
    */
   explicit PetscLib(Options* opt = nullptr);
+  /// Use an explicit options prefix for a solver with an established input-file
+  /// namespace. Entries in opt["petsc"] use the same prefix.
+  PetscLib(Options* opt, std::string prefix);
 
   PetscLib(const PetscLib&) = default;
   PetscLib(PetscLib&&) = default;
@@ -118,6 +121,9 @@ public:
 
   /// Set options for a TS time integrator
   void setOptionsFromInputFile(TS& ts);
+
+  /// Set options for a matrix, e.g. mat_type. Call before preallocation.
+  void setOptionsFromInputFile(Mat& mat);
 
   /*!
    * Force cleanup. This will call PetscFinalize, printing a warning
@@ -181,6 +187,7 @@ class SNES;
 class PetscLib {
 public:
   explicit PetscLib(Options* UNUSED(opt) = nullptr) {}
+  PetscLib(Options* UNUSED(opt), std::string UNUSED(prefix)) {}
   ~PetscLib() {}
 
   static void setArgs(int& UNUSED(c), char**& UNUSED(v)) {}

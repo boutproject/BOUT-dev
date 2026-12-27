@@ -19,6 +19,7 @@
 #include <petscversion.h>
 
 #include <string>
+#include <utility>
 
 namespace {
 constexpr const char* PetscLibHelp =
@@ -58,7 +59,9 @@ void setPetscOptions(Options& options, const std::string& prefix) {
 }
 } // namespace
 
-PetscLib::PetscLib(Options* opt) {
+PetscLib::PetscLib(Options* opt) : PetscLib(opt, {}) {}
+
+PetscLib::PetscLib(Options* opt, std::string prefix) : options_prefix(std::move(prefix)) {
   BOUT_OMP_SAFE(critical(PetscLib))
   {
     if (count == 0) {
@@ -86,7 +89,9 @@ PetscLib::PetscLib(Options* opt) {
       // options, and cannot be passed to KSP, etc. Non-global options can be passed by
       // defining a custom prefix for the options string, and then passing that to the KSP.)
 
-      options_prefix = "boutpetsclib_" + opt->str();
+      if (options_prefix.empty()) {
+        options_prefix = "boutpetsclib_" + opt->str();
+      }
 
       setPetscOptions((*opt)["petsc"], options_prefix);
     }
@@ -124,6 +129,12 @@ void PetscLib::setOptionsFromInputFile(TS& ts) {
   BOUT_DO_PETSC(TSSetOptionsPrefix(ts, options_prefix.c_str()));
 
   BOUT_DO_PETSC(TSSetFromOptions(ts));
+}
+
+void PetscLib::setOptionsFromInputFile(Mat& mat) {
+  BOUT_DO_PETSC(MatSetOptionsPrefix(mat, options_prefix.c_str()));
+
+  BOUT_DO_PETSC(MatSetFromOptions(mat));
 }
 
 void PetscLib::cleanup() {

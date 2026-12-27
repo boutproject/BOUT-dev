@@ -1,0 +1,30 @@
+[mesh]
+nx = 12
+ny = 8
+nz = 4
+ixseps1 = -1
+ixseps2 = -1
+
+[mesh:paralleltransform]
+type = identity
+
+[coupledxy:petsc]
+ksp_type = gmres
+pc_type = jacobi
+ksp_rtol = 1e-13
+ksp_atol = 1e-14
+
+[coupledxy_saddle:petsc]
+ksp_rtol = 1e-13
+ksp_atol = 1e-14
+
+[coupledxy_limit]
+accept_iteration_limit = true
+
+[coupledxy_limit:petsc]
+ksp_max_it = 1
+pc_type = none
+
+[coupledxy_limit_throw:petsc]
+ksp_max_it = 1
+pc_type = none

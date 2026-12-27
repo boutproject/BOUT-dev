@@ -75,6 +75,7 @@ The documentation is divided into the following sections:
    user_docs/staggered_grids
    user_docs/laplacian
    user_docs/invertable_operator
+   user_docs/coupledxy
    user_docs/petsc
    user_docs/eigenvalue_solver
    user_docs/nonlocal

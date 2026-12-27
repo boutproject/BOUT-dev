@@ -7,6 +7,7 @@
 #include "bout/bout.hxx"
 #include "bout/bout_types.hxx"
 #include "bout/mesh.hxx"
+#include "bout/options.hxx"
 #include "bout/sys/timer.hxx"
 #include "bout/traits.hxx"
 
@@ -14,7 +15,9 @@
 
 #include <climits>
 #include <exception>
+#include <map>
 #include <netcdf>
+#include <string>
 #include <vector>
 
 using namespace netCDF;
@@ -59,8 +62,35 @@ T readAttribute(const NcAtt& attribute) {
   return value;
 }
 
+/// Read the attributes of a variable or of a group (name and attribute
+/// pairs) into @p attributes
+template <class AttributeMap>
+void readAttributes(const AttributeMap& atts,
+                    std::map<std::string, Options::AttributeType>& attributes) {
+  for (const auto& [att_name, att] : atts) {
+    const auto att_type = att.getType(); // Type of the attribute
+
+    if (att_type == ncInt) {
+      attributes[att_name] = readAttribute<int>(att);
+    } else if (att_type == ncFloat) {
+      attributes[att_name] = readAttribute<float>(att);
+    } else if (att_type == ncDouble) {
+      attributes[att_name] = readAttribute<double>(att);
+    } else if ((att_type == ncString) or (att_type == ncChar)) {
+      std::string value;
+      att.getValues(value);
+      attributes[att_name] = value;
+    }
+    // Else ignore
+  }
+}
+
 void readGroup(const std::string& filename, const NcGroup& group, Options& result,
                const std::shared_ptr<netCDF::NcFile>& file) {
+
+  // Attributes of the group, or of the file for the root group: grid
+  // generators such as hypnotoad write strings there
+  readAttributes(group.getAtts(), result.attributes);
 
   // Iterate over all variables
   for (const auto& varpair : group.getVars()) {
@@ -172,25 +202,7 @@ void readGroup(const std::string& filename, const NcGroup& group, Options& resul
     result[var_name].attributes["source"] = filename;
 
     // Get variable attributes
-    for (const auto& attpair : var.getAtts()) {
-      const auto& att_name = attpair.first; // Attribute name
-      const auto& att = attpair.second;     // NcVarAtt object
-
-      auto att_type = att.getType(); // Type of the attribute
-
-      if (att_type == ncInt) {
-        result[var_name].attributes[att_name] = readAttribute<int>(att);
-      } else if (att_type == ncFloat) {
-        result[var_name].attributes[att_name] = readAttribute<float>(att);
-      } else if (att_type == ncDouble) {
-        result[var_name].attributes[att_name] = readAttribute<double>(att);
-      } else if ((att_type == ncString) or (att_type == ncChar)) {
-        std::string value;
-        att.getValues(value);
-        result[var_name].attributes[att_name] = value;
-      }
-      // Else ignore
-    }
+    readAttributes(var.getAtts(), result[var_name].attributes);
   }
 
   // Iterate over groups

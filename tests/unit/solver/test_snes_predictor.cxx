@@ -6,6 +6,7 @@
 
 #include "gtest/gtest.h"
 
+#include <bout/output.hxx>
 #include <bout/petsc_interface.hxx>
 
 #include "fake_mesh_fixture.hxx"
@@ -242,6 +243,9 @@ TEST_F(PredictorTest, BeRationalFallsBackToConstantBelowNoiseThreshold) {
 }
 
 TEST(PredictorOptionsTest, BlendUpdatesSubsequentPrediction) {
+  const WithQuietOutput quiet_output{output};
+  const WithQuietOutput quiet_info{output_info};
+
   Options options;
   options["blend"] = true;
   options["blend_weight"] = 1.0;
@@ -264,6 +268,9 @@ TEST(PredictorOptionsTest, BlendUpdatesSubsequentPrediction) {
 }
 
 TEST(PredictorOptionsTest, ConstantPredictionDoesNotUpdateBlend) {
+  const WithQuietOutput quiet_output{output};
+  const WithQuietOutput quiet_info{output_info};
+
   Options options;
   options["blend"] = true;
   options["blend_weight"] = 1.0;
@@ -286,6 +293,9 @@ TEST(PredictorOptionsTest, ConstantPredictionDoesNotUpdateBlend) {
 }
 
 TEST(PredictorOptionsTest, BlendUpdateIsClampedByBlendMax) {
+  const WithQuietOutput quiet_output{output};
+  const WithQuietOutput quiet_info{output_info};
+
   Options options;
   options["blend"] = true;
   options["blend_weight"] = 1.0;
@@ -311,6 +321,9 @@ TEST(PredictorOptionsTest, BlendUpdateIsClampedByBlendMax) {
 namespace {
 
 auto nextPredictionWithShadow(bool enable_shadow) -> PetscScalar {
+  const WithQuietOutput quiet_output{output};
+  const WithQuietOutput quiet_info{output_info};
+
   Options options;
   options["blend"] = true;
   options["blend_weight"] = 1.0;

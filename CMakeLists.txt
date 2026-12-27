@@ -157,6 +157,7 @@ set(BOUT_SOURCES
     ./include/bout/interpolation.hxx
     ./include/bout/interpolation_xz.hxx
     ./include/bout/interpolation_z.hxx
+    ./include/bout/invert/coupledxy.hxx
     ./include/bout/invert/laplacexy.hxx
     ./include/bout/invert/laplacexz.hxx
     ./include/bout/invert_laplace.hxx
@@ -238,6 +239,7 @@ set(BOUT_SOURCES
     ./src/field/vector2d.cxx
     ./src/field/vector3d.cxx
     ./src/field/where.cxx
+    ./src/invert/coupledxy/coupledxy.cxx
     ./src/invert/fft_fftw.cxx
     ./src/invert/lapack_routines.cxx
     ./src/invert/laplace/common_transform.cxx

@@ -905,7 +905,8 @@ Field3D Div_par_mod(const Field3D& f_in, const Field3D& v_in,
     }
   }
   if (are_unaligned) {
-    flow_ylow = fromFieldAligned(flow_ylow, "RGN_NOBNDRY");
+    // The upper boundary face is stored at yend + 1, outside RGN_NOBNDRY.
+    flow_ylow = fromFieldAligned(flow_ylow, "RGN_NOX");
   }
   return are_unaligned ? fromFieldAligned(result, "RGN_NOBNDRY") : result;
 }
@@ -1360,7 +1361,8 @@ Field3D Div_par_fvv_heating(const Field3D& f_in, const Field3D& v_in,
       }
     }
   }
-  flow_ylow = fromFieldAligned(flow_ylow, "RGN_NOBNDRY");
+  // Retain the upper boundary face as well as the interior faces.
+  flow_ylow = fromFieldAligned(flow_ylow, "RGN_NOX");
   return fromFieldAligned(result, "RGN_NOBNDRY");
 }
 

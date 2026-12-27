@@ -14,6 +14,7 @@
 #include "test_extras.hxx"
 #include "test_tmpfiles.hxx"
 
+namespace {
 /// Test fixture to make sure the global mesh is our fake one
 class MeshTest : public ::testing::Test {
 public:
@@ -27,11 +28,12 @@ public:
 };
 
 class MeshPathResolutionTest : public ::testing::Test {
-public:
+  WithQuietOutput quiet_output{output_info};
+
+protected:
   void TearDown() override { Options::cleanup(); }
 };
 
-namespace {
 class ScopedCurrentPath {
 public:
   explicit ScopedCurrentPath(const std::filesystem::path& path)
