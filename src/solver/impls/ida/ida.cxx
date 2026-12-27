@@ -294,7 +294,7 @@ void IdaSolver::res(BoutReal t, N_Vector u, N_Vector du, N_Vector rr) {
   run_rhs(t);
 
   // Save derivatives to rdata (residual)
-  backend.copy_state_to_vector(u);
+  backend.release_state_vector(u);
   backend.copy_deriv_to_vector(rr);
   backend.subtract_differential_term(rr, du, id);
 }
@@ -325,7 +325,7 @@ void IdaSolver::pre(BoutReal t, BoutReal cj, BoutReal delta, N_Vector u, N_Vecto
   runPreconditioner(t, cj, delta);
 
   // Save the solution from F_vars
-  backend.copy_state_to_vector(u);
+  backend.release_state_vector(u);
   backend.copy_deriv_to_vector(zvec);
 
   pre_Wtime += bout::globals::mpi->MPI_Wtime() - tstart;

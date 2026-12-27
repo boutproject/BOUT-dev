@@ -24,6 +24,30 @@ public:
   }
 };
 
+// An equation with the same solution, where the RHS function changes the field after using
+// it, as some models do to set a floor. This must not have an effect on the solution.
+// The equation depends on the field, so that implicit solvers need its derivative, which
+// they calculate from differences between RHS evaluations.
+class TestChangedField : public PhysicsModel {
+public:
+  Field3D field;
+  // All solvers evaluate the RHS a last time with the solution at the final time
+  BoutReal solution = 0.0;
+
+  int init(bool UNUSED(restarting)) override {
+    solver->add(field, "field");
+    return 0;
+  }
+
+  int rhs(BoutReal time) override {
+    solution = field(1, 1, 0);
+    const BoutReal expected = (time / 2.) - (sin(2. * time) / 4.);
+    ddt(field) = (sin(time) * sin(time)) - (10. * (field - expected));
+    field = 0.0;
+    return 0;
+  }
+};
+
 int main(int argc, char** argv) {
 
   // The expected answer to the integral of \f$\int_0^{\pi/2}\sin^2(t)\f$
@@ -31,6 +55,8 @@ int main(int argc, char** argv) {
   // Absolute tolerance for difference between the actual value and the
   // expected value
   constexpr BoutReal tolerance = 1.e-5;
+  // For the second equation. Some solvers are less accurate there
+  constexpr BoutReal tolerance_changed_field = 1.e-2;
 
   // Our own output to stdout, as main library will only be writing to log files
   Output output_test;
@@ -130,9 +156,19 @@ int main(int argc, char** argv) {
 
       solver->solve();
 
+      auto solver_changed_field = std::unique_ptr<Solver>{Solver::create(name, options)};
+      TestChangedField model_changed_field{};
+      solver_changed_field->setModel(&model_changed_field);
+      solver_changed_field->addMonitor(&bout_monitor, Solver::BACK);
+      solver_changed_field->solve();
+
       if (std::abs(model.field(1, 1, 0) - expected) > tolerance) {
         output_test << " FAILED\n";
         errors[name] = model.field(1, 1, 0);
+      } else if (std::abs(model_changed_field.solution - expected)
+                 > tolerance_changed_field) {
+        output_test << " FAILED if the RHS function changes the field\n";
+        errors[name] = model_changed_field.solution;
       } else {
         output_test << " PASSED\n";
       }
